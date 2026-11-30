@@ -1,7 +1,7 @@
 #pragma once
 
 #include "simeng/RegisterValue.hh"
-#include "simeng/memory/MemoryReadResult.hh"
+#include "simeng/memory/MemRequests.hh"
 #include "simeng/span.hh"
 
 namespace simeng {

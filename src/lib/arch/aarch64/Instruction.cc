@@ -72,14 +72,9 @@ const span<RegisterValue> Instruction::getResults() const {
           destinationRegisterCount_};
 }
 
-span<const memory::MemoryAccessTarget> Instruction::getGeneratedAddresses()
-    const {
-  return {memoryAddresses_.data(), memoryAddresses_.size()};
-}
-
 void Instruction::supplyData(uint64_t address, const RegisterValue& data) {
   for (size_t i = 0; i < memoryAddresses_.size(); i++) {
-    if (memoryAddresses_[i].address == address && !memoryData_[i]) {
+    if (memoryAddresses_[i].vaddr == address && !memoryData_[i]) {
       if (!data) {
         // Raise exception for failed read
         // TODO: Move this logic to caller and distinguish between different

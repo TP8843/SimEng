@@ -96,7 +96,7 @@ void FetchUnit::tick() {
 
     size_t fetchIndex;
     for (fetchIndex = 0; fetchIndex < fetched.size(); fetchIndex++) {
-      if (fetched[fetchIndex].target.address == blockAddress) {
+      if (fetched[fetchIndex].target.vaddr == blockAddress) {
         break;
       }
     }
