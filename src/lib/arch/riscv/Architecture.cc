@@ -11,8 +11,7 @@ namespace simeng {
 namespace arch {
 namespace riscv {
 
-Architecture::Architecture(kernel::Linux& kernel, ryml::ConstNodeRef config)
-    : arch::Architecture(kernel) {
+Architecture::Architecture(ryml::ConstNodeRef config) {
   // Set initial rounding mode for F/D extensions
   // TODO set fcsr accordingly when Zicsr extension supported
   fesetround(FE_TONEAREST);
@@ -269,23 +268,8 @@ int32_t Architecture::getSystemRegisterTag(uint16_t reg) const {
   return systemRegisterMap_.at(reg);
 }
 
-std::shared_ptr<arch::ExceptionHandler> Architecture::handleException(
-    const std::shared_ptr<simeng::Instruction>& instruction, const Core& core,
-    memory::MemoryInterface& memory) const {
-  return std::make_shared<ExceptionHandler>(instruction, core, memory, linux_);
-}
-
-ProcessStateChange Architecture::getInitialState() const {
-  ProcessStateChange changes;
-  // Set ProcessStateChange type
-  changes.type = ChangeType::REPLACEMENT;
-
-  uint64_t stackPointer = linux_.getInitialStackPointer();
-  // Set the stack pointer register
-  changes.modifiedRegisters.push_back({RegisterType::GENERAL, 2});
-  changes.modifiedRegisterValues.push_back(stackPointer);
-
-  return changes;
+uint16_t Architecture::getNumSystemRegisters() const {
+  return systemRegisterMap_.size();
 }
 
 uint8_t Architecture::getMaxInstructionSize() const { return 4; }
@@ -296,6 +280,10 @@ void Architecture::updateSystemTimerRegisters(RegisterFileSet* regFile,
                                               const uint64_t iterations) const {
   regFile->set(cycleSystemReg_, iterations);
 }
+
+// Left blank as no implementation necessary
+void Architecture::updateAfterContextSwitch(
+    const simeng::OS::cpuContext& context) const {}
 
 ExecutionInfo Architecture::getExecutionInfo(const Instruction& insn) const {
   // Assume no opcode-based override

@@ -4,7 +4,8 @@
 
 #include "simeng/Core.hh"
 #include "simeng/Elf.hh"
-#include "simeng/SpecialFileDirGen.hh"
+#include "simeng/OS/SimOS.hh"
+#include "simeng/OS/SyscallHandler.hh"
 #include "simeng/arch/Architecture.hh"
 #include "simeng/arch/aarch64/Architecture.hh"
 #include "simeng/arch/riscv/Architecture.hh"
@@ -14,8 +15,6 @@
 #include "simeng/branchpredictors/TAGEPredictor.hh"
 #include "simeng/config/SimInfo.hh"
 #include "simeng/kernel/Linux.hh"
-#include "simeng/memory/FixedLatencyMemoryInterface.hh"
-#include "simeng/memory/FlatMemoryInterface.hh"
 #include "simeng/models/emulation/Core.hh"
 #include "simeng/models/inorder/Core.hh"
 #include "simeng/models/outoforder/Core.hh"
@@ -29,23 +28,11 @@ namespace simeng {
 class CoreInstance {
  public:
   /** Default constructor with an executable and its arguments. */
-  CoreInstance(std::string executablePath,
-               std::vector<std::string> executableArgs,
-               ryml::ConstNodeRef config = config::SimInfo::getConfig());
-
-  /** CoreInstance with source code assembled by LLVM and a model configuration.
-   */
-  CoreInstance(uint8_t* assembledSource, size_t sourceSize,
-               ryml::ConstNodeRef config = config::SimInfo::getConfig());
+  CoreInstance(std::shared_ptr<memory::MMU> mmu,
+               arch::sendSyscallToHandler handleSyscall,
+               std::function<void(OS::cpuContext, uint16_t, CoreStatus, uint64_t)> updateCoreDescInOS);
 
   ~CoreInstance();
-
-  /** Set the SimEng L1 instruction cache memory. */
-  void setL1InstructionMemory(
-      std::shared_ptr<simeng::memory::MemoryInterface> memRef);
-
-  /** Set the SimEng L1 data cache memory. */
-  void setL1DataMemory(std::shared_ptr<simeng::memory::MemoryInterface> memRef);
 
   /** Construct the core and all its associated simulation objects after the
    * process and memory interfaces have been instantiated. */
@@ -54,44 +41,8 @@ class CoreInstance {
   /** Getter for the create core object. */
   std::shared_ptr<simeng::Core> getCore() const;
 
-  /** Getter for the create data memory object. */
-  std::shared_ptr<simeng::memory::MemoryInterface> getDataMemory() const;
-
-  /** Getter for the create instruction memory object. */
-  std::shared_ptr<simeng::memory::MemoryInterface> getInstructionMemory() const;
-
-  /** Getter for a shared pointer to the created process image. */
-  std::shared_ptr<char> getProcessImage() const;
-
-  /** Getter for the size of the created process image. */
-  uint64_t getProcessImageSize() const;
-
-  /* Getter for heap start. */
-  uint64_t getHeapStart() const;
-
  private:
-  /** Generate the appropriate simulation objects as parameterised by the
-   * configuration.*/
-  void generateCoreModel(std::string executablePath,
-                         std::vector<std::string> executableArgs);
-
-  /** Construct the SimEng linux process object from command line arguments.
-   * Empty command line arguments denote the usage of hardcoded
-   * instructions held in the hex_ array. */
-  void createProcess(std::string executablePath,
-                     std::vector<std::string> executableArgs);
-
-  /** Construct the process memory from the generated process_ object. */
-  void createProcessMemory();
-
-  /** Construct the SimEng L1 instruction cache memory. */
-  void createL1InstructionMemory(const memory::MemInterfaceType type);
-
-  /** Construct the SimEng L1 data cache memory. */
-  void createL1DataMemory(const memory::MemInterfaceType type);
-
-  /** Construct the special file directory. */
-  void createSpecialFileDirectory();
+  
 
   /** The config file describing the modelled core to be created. */
   ryml::ConstNodeRef config_;
@@ -99,29 +50,8 @@ class CoreInstance {
   /** The SimEng Linux kernel object. */
   simeng::kernel::Linux kernel_;
 
-  /** Reference to source assembled by LLVM. */
-  uint8_t* source_ = nullptr;
-
-  /** Size of the source code assembled by LLVM. */
-  size_t sourceSize_ = 0;
-
-  /** Whether or not the source has been assembled by LLVM. */
-  bool assembledSource_ = false;
-
-  /** Reference to the SimEng linux process object. */
-  std::unique_ptr<simeng::kernel::LinuxProcess> process_ = nullptr;
-
-  /** The size of the process memory. */
-  uint64_t processMemorySize_;
-
-  /** The process memory space. */
-  std::shared_ptr<char> processMemory_;
-
-  /** Whether or not the dataMemory_ must be set manually. */
-  bool setDataMemory_ = false;
-
-  /** Whether or not the instructionMemory_ must be set manually. */
-  bool setInstructionMemory_ = false;
+  /** Reference to the SimEng SimOS process object. */
+  std::unique_ptr<simeng::OS::Process> process_ = nullptr;
 
   /** Reference to the SimEng architecture object. */
   std::unique_ptr<simeng::arch::Architecture> arch_ = nullptr;
@@ -132,14 +62,24 @@ class CoreInstance {
   /** Reference to the SimEng port allocator object. */
   std::unique_ptr<simeng::pipeline::PortAllocator> portAllocator_ = nullptr;
 
+  /** Reference to the Simeng Operand Bypass Map object */
+  std::unique_ptr<simeng::OperandBypassMap> operandBypassMap_ = nullptr;
+
   /** Reference to the SimEng core object. */
   std::shared_ptr<simeng::Core> core_ = nullptr;
 
-  /** Reference to the SimEng data memory object. */
-  std::shared_ptr<simeng::memory::MemoryInterface> dataMemory_ = nullptr;
+  /** Reference to the SimEng MMU object. */
+  std::shared_ptr<simeng::memory::MMU> mmu_ = nullptr;
 
-  /** Reference to the SimEng instruction memory object. */
-  std::shared_ptr<simeng::memory::MemoryInterface> instructionMemory_ = nullptr;
+  /** Callback function passed to the Core object to communicate a syscall 
+   *  generated by the Core's exception handler to the simulated Operating
+   *  System's syscall handler. */
+  arch::sendSyscallToHandler handleSyscall_;
+
+  /** Callback function passed to the OoO core object to allow asynchronous
+   *  core updates to be sent to SimOS. */
+  std::function<void(OS::cpuContext, uint16_t, CoreStatus, uint64_t)>
+    updateCoreDescInOS_;
 };
 
 }  // namespace simeng

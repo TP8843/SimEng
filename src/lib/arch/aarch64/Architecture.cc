@@ -7,9 +7,8 @@ namespace simeng {
 namespace arch {
 namespace aarch64 {
 
-Architecture::Architecture(kernel::Linux& kernel, ryml::ConstNodeRef config)
-    : arch::Architecture(kernel),
-      microDecoder_(std::make_unique<MicroDecoder>()),
+Architecture::Architecture(ryml::ConstNodeRef config)
+    : microDecoder_(std::make_unique<MicroDecoder>()),
       VL_(config["Core"]["Vector-Length"].as<uint64_t>()),
       SVL_(config["Core"]["Streaming-Vector-Length"].as<uint64_t>()),
       vctModulo_((config["Core"]["Clock-Frequency-GHz"].as<float>() * 1e9) /
@@ -213,31 +212,8 @@ int32_t Architecture::getSystemRegisterTag(uint16_t reg) const {
   return systemRegisterMap_.at(reg);
 }
 
-std::shared_ptr<arch::ExceptionHandler> Architecture::handleException(
-    const std::shared_ptr<simeng::Instruction>& instruction, const Core& core,
-    memory::MemoryInterface& memory) const {
-  return std::make_shared<ExceptionHandler>(instruction, core, memory, linux_);
-}
-
-ProcessStateChange Architecture::getInitialState() const {
-  ProcessStateChange changes;
-  // Set ProcessStateChange type
-  changes.type = ChangeType::REPLACEMENT;
-
-  uint64_t stackPointer = linux_.getInitialStackPointer();
-  // Set the stack pointer register
-  changes.modifiedRegisters.push_back({RegisterType::GENERAL, 31});
-  changes.modifiedRegisterValues.push_back(stackPointer);
-
-  // Set the system registers
-  // Temporary: state that DCZ can support clearing 64 bytes at a time,
-  // but is disabled due to bit 4 being set
-  changes.modifiedRegisters.push_back(
-      {RegisterType::SYSTEM,
-       static_cast<uint16_t>(getSystemRegisterTag(AARCH64_SYSREG_DCZID_EL0))});
-  changes.modifiedRegisterValues.push_back(static_cast<uint64_t>(0b10100));
-
-  return changes;
+uint16_t Architecture::getNumSystemRegisters() const {
+    return static_cast<uint16_t>(systemRegisterMap_.size());
 }
 
 uint8_t Architecture::getMaxInstructionSize() const { return 4; }
@@ -282,6 +258,13 @@ uint64_t Architecture::getSVCRval() const { return SVCRval_; }
 
 void Architecture::setSVCRval(const uint64_t newVal) const {
   SVCRval_ = newVal;
+}
+
+void Architecture::updateAfterContextSwitch(
+    const simeng::OS::cpuContext& context) const {
+  SVCRval_ = context.regFile[RegisterType::SYSTEM]
+      [getSystemRegisterTag(AARCH64_SYSREG_SVCR)]
+      .get<uint64_t>();
 }
 
 // 0th bit of SVCR register determines if streaming-mode is enabled.

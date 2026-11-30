@@ -20,8 +20,6 @@ set(SIMENG_SOURCES
     branchpredictors/TAGEPredictor.cc
     config/ModelConfig.cc
     config/SimInfo.cc
-    kernel/Linux.cc
-    kernel/LinuxProcess.cc
     memory/FixedLatencyMemoryInterface.cc
     memory/FlatMemoryInterface.cc
     models/emulation/Core.cc

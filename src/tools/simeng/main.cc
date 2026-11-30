@@ -2,30 +2,56 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <string>
 
 #include "simeng/Core.hh"
 #include "simeng/CoreInstance.hh"
+#include "simeng/OS/SimOS.hh"
 #include "simeng/config/SimInfo.hh"
-#include "simeng/memory/MemoryInterface.hh"
+#include "simeng/memory/FixedLatencyMemory.hh"
+#include "simeng/memory/MMU.hh"
+#include "simeng/memory/SimpleMem.hh"
 #include "simeng/version.hh"
 
+/** Create a SimOS object depending on whether a binary file was specified. */
+simeng::OS::SimOS simOsFactory(
+    std::shared_ptr<simeng::memory::Mem> memory, std::string executablePath,
+    std::vector<std::string> executableArgs,
+    std::function<void(const simeng::OS::SyscallResult)>
+        sendSyscallResultToCore) {
+  if (executablePath == DEFAULT_STR) {
+    // Use default program
+    simeng::span<char> defaultPrg = simeng::span<char>(
+        reinterpret_cast<char*>(simeng::OS::hex_), sizeof(simeng::OS::hex_));
+    return simeng::OS::SimOS(memory, defaultPrg, sendSyscallResultToCore,
+                             []() {});
+  }
+  // Try to use binary specified in runtime args
+  return simeng::OS::SimOS(memory, executablePath, executableArgs,
+                           sendSyscallResultToCore, []() {});
+}
+
 /** Tick the provided core model until it halts. */
-uint64_t simulate(simeng::Core& core,
-                  simeng::memory::MemoryInterface& dataMemory,
-                  simeng::memory::MemoryInterface& instructionMemory) {
+uint64_t simulate(simeng::OS::SimOS& simOS, simeng::Core& core,
+                  simeng::memory::MMU& mmu, simeng::memory::Mem& mem) {
   uint64_t iterations = 0;
+  uint64_t sub_iterations = 0;
 
   // Tick the core and memory interfaces until the program has halted
-  while (!core.hasHalted() || dataMemory.hasPendingRequests()) {
-    // Tick the core
-    core.tick();
+  while (!simOS.hasHalted() || mmu.hasPendingRequests()) {
+      if(sub_iterations > 10000000000) {
+          std::cerr << "[SimEng] Iterations elapsed: " << iterations << std::endl;
+          sub_iterations = 0;
+      }
 
-    // Tick memory
-    instructionMemory.tick();
-    dataMemory.tick();
-
-    iterations++;
+      simOS.tick();
+      core.tick();
+      mmu.tick();
+      mem.tick();
+      
+      iterations++;
+      sub_iterations++;
   }
 
   return iterations;
@@ -43,10 +69,14 @@ int main(int argc, char** argv) {
   std::cout << "[SimEng] \tTest suite: " SIMENG_ENABLE_TESTS << std::endl;
   std::cout << std::endl;
 
-  // Create the instance of the core to be simulated
-  std::unique_ptr<simeng::CoreInstance> coreInstance;
-  std::string executablePath = "";
-  std::string configFilePath = "";
+  // // Create the instance of the core to be simulated
+  // std::unique_ptr<simeng::CoreInstance> coreInstance;
+
+  // Without a config file, no executable can be supplied so pass default
+  // values for executable information
+  std::string configFilePath = DEFAULT_STR;
+  std::string executablePath = DEFAULT_STR;
+  
   std::vector<std::string> executableArgs = {};
 
   // Determine if a config file has been supplied.
@@ -63,31 +93,93 @@ int main(int argc, char** argv) {
       int numberofArgs = argc - 3;
       executableArgs =
           std::vector<std::string>(startOfArgs, startOfArgs + numberofArgs);
-    } else {
-      // Use the default program if not
-      configFilePath = DEFAULT_STR;
-      executablePath = SIMENG_SOURCE_DIR "/SimEngDefaultProgram";
     }
-  } else {
-    // Without a config file, no executable can be supplied so pass default
-    // values for executable information
-    configFilePath = DEFAULT_STR;
-    executablePath = SIMENG_SOURCE_DIR "/SimEngDefaultProgram";
   }
 
-  coreInstance =
-      std::make_unique<simeng::CoreInstance>(executablePath, executableArgs);
-
-  // Replace empty executablePath string with more useful content for
-  // outputting
-  if (executablePath == "") executablePath = DEFAULT_STR;
+  size_t memorySize;
+  simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"]["Size"] >>
+      memorySize;
+  uint64_t latency;
+  simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"]["Access-Latency"] >>
+      latency;
 
   // Get simulation objects needed to forward simulation
-  std::shared_ptr<simeng::Core> core = coreInstance->getCore();
-  std::shared_ptr<simeng::memory::MemoryInterface> dataMemory =
-      coreInstance->getDataMemory();
-  std::shared_ptr<simeng::memory::MemoryInterface> instructionMemory =
-      coreInstance->getInstructionMemory();
+  std::shared_ptr<simeng::Core> core;
+
+  auto sendSyscallResultToCore =
+      [&core](const simeng::OS::SyscallResult result) {
+        core->receiveSyscallResult(result);
+        return;
+      };
+
+  // Use Data-Memory's Interface-Type value to create simulation memory
+  std::shared_ptr<simeng::memory::Mem> memory;
+  std::string dType_string = simeng::config::SimInfo::getConfig()["L1-Data-Memory"]["Interface-Type"].as<std::string>();
+  
+  if (dType_string == "Fixed") {
+    memory = std::make_shared<simeng::memory::FixedLatencyMemory>(memorySize, latency);
+  }
+  else {
+    memory = std::make_shared<simeng::memory::SimpleMem>(memorySize);
+  }
+
+  simeng::OS::SimOS OS = simOsFactory(memory, executablePath, executableArgs, sendSyscallResultToCore);
+
+  /** Retrieve the virtual address translation function from SimOS and pass it to
+   * the MMU. This function handles virtual address translation after a TLB miss.
+   */
+  VAddrTranslator fn = OS.getVAddrTranslator();
+
+  std::shared_ptr<simeng::memory::MMU> mmu =
+      std::make_shared<simeng::memory::MMU>(fn, []() {});
+
+  auto connection = std::make_shared<
+      simeng::PortMediator<std::unique_ptr<simeng::memory::MemPacket>>>();
+
+  auto port1 = mmu->initPort();
+  auto port2 = memory->initMemPort();
+  connection->connect(port1, port2);
+
+  std::function<void(simeng::OS::cpuContext, uint16_t, simeng::CoreStatus, uint64_t)>
+      haltCoreDescInOS = [&](simeng::OS::cpuContext ctx, uint16_t coreId, simeng::CoreStatus status, uint64_t ticks) {
+          OS.updateCoreDesc(ctx, coreId, status, ticks);
+          return;
+      };
+
+  // Create the core instance for simulation
+  std::unique_ptr<simeng::CoreInstance> coreInstance =
+      std::make_unique<simeng::CoreInstance>(mmu, OS.getSyscallReceiver(),
+      haltCoreDescInOS);
+
+  // Get simulation objects needed to forward simulation
+  core = coreInstance->getCore();
+
+  core->setCoreId(1);
+
+  simeng::OS::CoreProxy proxy;
+  proxy.getCoreInfo = [&](uint16_t coreId, bool forClone) {
+      uint64_t ticks = core->getCurrentProcTicks();
+      simeng::OS::cpuContext ctx = core->getCurrentContext();
+      simeng::CoreStatus status = core->getStatus();
+      simeng::OS::CoreInfo info = {coreId, status, ctx, ticks};
+      OS.receiveCoreInfo(info, forClone);
+      return;
+  };
+
+  proxy.interrupt = [&](uint16_t coreId) {
+      OS.receiveInterruptResponse(core->interrupt(), coreId);
+      return;
+  };
+
+  proxy.schedule = [&](uint16_t coreId, simeng::OS::cpuContext ctx) {
+      core->schedule(ctx);
+      return;
+  };
+
+  OS.registerCore(core->getCoreId(), core->getStatus(),
+      core->getCurrentContext(), true);
+
+  OS.registerCoreProxy(proxy);
 
   // Output general simulation details
   std::cout << "[SimEng] Running in "
@@ -119,7 +211,7 @@ int main(int argc, char** argv) {
   std::cout << "[SimEng] Starting...\n" << std::endl;
   uint64_t iterations = 0;
   auto startTime = std::chrono::high_resolution_clock::now();
-  iterations = simulate(*core, *dataMemory, *instructionMemory);
+  iterations = simulate(OS, *core, *mmu, *memory);
 
   // Get timing information
   auto endTime = std::chrono::high_resolution_clock::now();
