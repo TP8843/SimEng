@@ -86,42 +86,56 @@ void Instruction::supplyData(uint64_t address, const RegisterValue& data) {
   }
 }
 
-span<const RegisterValue> Instruction::getData() const {
-  return {memoryData_.data(), memoryData_.size()};
-}
-
-BranchType Instruction::getBranchType() const { return branchType_; }
-
-int64_t Instruction::getKnownOffset() const { return knownOffset_; }
-
 bool Instruction::isStoreAddress() const {
-  return isInstruction(InsnType::isStore);
+  return (insnTypeMetadata_ & isStoreMask);
 }
 
 bool Instruction::isStoreData() const {
-  return isInstruction(InsnType::isStore);
+  return (insnTypeMetadata_ & isStoreMask);
 }
 
-bool Instruction::isLoad() const { return isInstruction(InsnType::isLoad); }
+bool Instruction::isLoad() const { return (insnTypeMetadata_ & isLoadMask); }
 
-bool Instruction::isBranch() const { return isInstruction(InsnType::isBranch); }
+bool Instruction::isBranch() const { return (insnTypeMetadata_ & isBranchMask); }
+
+bool Instruction::isStoreCond() const {
+  return (insnTypeMetadata_ & isStoreCondMask);
+}
+
+bool Instruction::isLoadReserved() const {
+  return (insnTypeMetadata_ & isLoadReservedMask);
+}
+
+bool Instruction::isAtomic() const { return (insnTypeMetadata_ & isAtomicMask); }
+
+bool Instruction::isAcquire() const {
+  return (insnTypeMetadata_ & isAcquireMask);
+}
+
+bool Instruction::isRelease() const {
+  return (insnTypeMetadata_ & isReleaseMask);
+}
+
+bool Instruction::isPrefetch() const {
+  return 0;
+}
 
 uint16_t Instruction::getGroup() const {
   uint16_t base = InstructionGroups::INT;
 
-  if (isInstruction(InsnType::isFloat)) {
+  if ((insnTypeMetadata_ & isFloatMask)) {
     base = InstructionGroups::FLOAT;
   }
 
-  if (isInstruction(InsnType::isBranch)) return InstructionGroups::BRANCH;
-  if (isInstruction(InsnType::isLoad)) return base + 8;
-  if (isInstruction(InsnType::isStore)) return base + 9;
-  if (isInstruction(InsnType::isDivide)) return base + 7;
-  if (isInstruction(InsnType::isMultiply)) return base + 6;
-  if (isInstruction(InsnType::isShift) || isInstruction(InsnType::isConvert))
+  if ((insnTypeMetadata_ & isBranchMask)) return InstructionGroups::BRANCH;
+  if ((insnTypeMetadata_ & isLoadMask)) return base + 8;
+  if ((insnTypeMetadata_ & isStoreMask)) return base + 9;
+  if ((insnTypeMetadata_ & isDivideMask)) return base + 7;
+  if ((insnTypeMetadata_ & isMultiplyMask)) return base + 6;
+  if ((insnTypeMetadata_ & isShiftMask) || (insnTypeMetadata_ & isConvertMask))
     return base + 5;
-  if (isInstruction(InsnType::isLogical)) return base + 4;
-  if (isInstruction(InsnType::isCompare)) return base + 3;
+  if ((insnTypeMetadata_ & isLogicalMask)) return base + 4;
+  if ((insnTypeMetadata_ & isCompareMask)) return base + 3;
   return base + 2;  // Default return is {Data type}_SIMPLE_ARTH
 }
 
@@ -136,7 +150,7 @@ const std::vector<uint16_t>& Instruction::getSupportedPorts() {
 }
 
 void Instruction::setExecutionInfo(const ExecutionInfo& info) {
-  if (isInstruction(InsnType::isLoad) || isInstruction(InsnType::isStore)) {
+  if ((insnTypeMetadata_ & isLoadMask) || (insnTypeMetadata_ & isStoreMask)) {
     lsqExecutionLatency_ = info.latency;
   } else {
     latency_ = info.latency;
@@ -151,6 +165,15 @@ const InstructionMetadata& Instruction::getMetadata() const {
 
 const Architecture& Instruction::getArchitecture() const {
   return architecture_;
+}
+
+void Instruction::updateCondStoreResult(const bool success) {
+  assert((insnTypeMetadata_ & isStoreCondMask) &&
+         "[SimEng:Instruction] Attempted to update the result register of a "
+         "non-conditional-store instruction.");
+  // rd is written with 0 if the store succeeded and 1 if it failed
+  results_[0] = RegisterValue(static_cast<uint64_t>(!success), 8);
+  condResultReady_ = true;
 }
 
 InstructionException Instruction::getException() const { return exception_; }

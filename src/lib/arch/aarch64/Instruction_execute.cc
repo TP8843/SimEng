@@ -78,9 +78,9 @@ void Instruction::execute() {
   if (isMicroOp_) {
     switch (microOpcode_) {
       case MicroOpcode::LDR_ADDR: {
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         for (size_t dest = 0; dest < getDestinationRegisters().size(); dest++) {
@@ -4987,9 +4987,9 @@ void Instruction::execute() {
       case Opcode::AArch64_LDPSi:    // ldp st1, st2, [xn, #imm]
       case Opcode::AArch64_LDPWi:    // ldp wt1, wt2, [xn, #imm]
       case Opcode::AArch64_LDPXi: {  // ldp xt1, xt2, [xn, #imm]
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         results_[0] = memoryData_[0].zeroExtend(dataSize_, regSize);
@@ -5001,9 +5001,9 @@ void Instruction::execute() {
       case Opcode::AArch64_LDPSpost:    // ldp st1, st2, [xn], #imm
       case Opcode::AArch64_LDPWpost:    // ldp wt1, wt2, [xn], #imm
       case Opcode::AArch64_LDPXpost: {  // ldp xt1, xt2, [xn], #imm
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         results_[1] = memoryData_[0].zeroExtend(dataSize_, regSize);
@@ -5017,9 +5017,9 @@ void Instruction::execute() {
       case Opcode::AArch64_LDPSpre:    // ldp st1, st2, [xn, #imm]!
       case Opcode::AArch64_LDPWpre:    // ldp wt1, wt2, [xn, #imm]!
       case Opcode::AArch64_LDPXpre: {  // ldp xt1, xt2, [xn, #imm]!
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         results_[1] = memoryData_[0].zeroExtend(dataSize_, regSize);
@@ -5072,9 +5072,9 @@ void Instruction::execute() {
       case Opcode::AArch64_LDRSui:    // ldr st, [xn, #imm]
       case Opcode::AArch64_LDRWui:    // ldr wt, [xn, #imm]
       case Opcode::AArch64_LDRXui: {  // ldr xt, [xn, #imm]
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         results_[0] = memoryData_[0].zeroExtend(dataSize_, regSize);
@@ -5087,9 +5087,9 @@ void Instruction::execute() {
       case Opcode::AArch64_LDRSpost:    // ldr st, [xn], #imm
       case Opcode::AArch64_LDRWpost:    // ldr wt, [xn], #imm
       case Opcode::AArch64_LDRXpost: {  // ldr xt, [xn], #imm
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         results_[1] = memoryData_[0].zeroExtend(dataSize_, regSize);
@@ -5104,9 +5104,9 @@ void Instruction::execute() {
       case Opcode::AArch64_LDRSpre:    // ldr st, [xn, #imm]!
       case Opcode::AArch64_LDRWpre:    // ldr wt, [xn, #imm]!
       case Opcode::AArch64_LDRXpre: {  // ldr xt, [xn, #imm]!
-        uint16_t regSize = (isInstruction(InsnType::isScalarData) ||
-                            isInstruction(InsnType::isVectorData) ||
-                            isInstruction(InsnType::isSVEData))
+        uint16_t regSize = ((insnTypeMetadata_ & isScalarDataMask) ||
+                            (insnTypeMetadata_ & isVectorDataMask) ||
+                            (insnTypeMetadata_ & isSVEDataMask))
                                ? 256
                                : 8;
         results_[1] = memoryData_[0].zeroExtend(dataSize_, regSize);
@@ -8913,7 +8913,7 @@ void Instruction::execute() {
   // to 16 bytes. Thus upper 240 bytes must be ignored by being set to 0.
   for (int i = 0; i < destinationRegisterCount_; i++) {
     if ((destinationRegisters_[i].type == RegisterType::VECTOR) &&
-        !isInstruction(InsnType::isSVEData)) {
+        !(insnTypeMetadata_ & isSVEDataMask)) {
       if (results_[i].size() != 256)
         std::cerr << "[SimEng:Instruction_execute] " << metadata_.mnemonic
                   << " opcode: " << metadata_.opcode

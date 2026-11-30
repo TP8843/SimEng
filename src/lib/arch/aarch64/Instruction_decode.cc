@@ -288,15 +288,15 @@ void Instruction::decode() {
           // register operand used
           // SME and Predicate based operations use individual op.type
           if (op.is_vreg) {
-            setInstructionType(InsnType::isVectorData);
+            insnTypeMetadata_ |= isVectorDataMask;
           } else if ((AARCH64_REG_Z0 <= op.reg && op.reg <= AARCH64_REG_Z31) ||
                      op.reg == AARCH64_REG_ZT0) {
             // ZT0 is an SME register, but we declare it as an SVE instruction
             // due to its 1D format.
-            setInstructionType(InsnType::isSVEData);
+            insnTypeMetadata_ |= isSVEDataMask;
           } else if ((op.reg <= AARCH64_REG_S31 && op.reg >= AARCH64_REG_Q0) ||
                      (op.reg <= AARCH64_REG_H31 && op.reg >= AARCH64_REG_B0)) {
-            setInstructionType(InsnType::isScalarData);
+            insnTypeMetadata_ |= isScalarDataMask;
           }
 
           // Add register writes to destinations, but skip zero-register
@@ -315,7 +315,7 @@ void Instruction::decode() {
         // Identify shift operands
         if (op.shift.type != aarch64_shifter::AARCH64_SFT_INVALID &&
             op.shift.value > 0) {
-          setInstructionType(InsnType::isShift);
+          insnTypeMetadata_ &= ~isNoShiftMask;
         }
       }
     } else if (op.type == AARCH64_OP_MEM) {  // Memory operand
@@ -340,7 +340,7 @@ void Instruction::decode() {
         sourceRegisterCount_++;
       }
     } else if (op.type == AARCH64_OP_SME) {
-      setInstructionType(InsnType::isSMEData);
+      insnTypeMetadata_ |= isSMEDataMask;
       std::vector<Register> regs = getZARowVectors(
           op.sme.tile, architecture_.getStreamingVectorLength());
       // Update operands structure sizes
@@ -371,7 +371,7 @@ void Instruction::decode() {
         sourceOperandsPending_++;
       }
     } else if (op.type == AARCH64_OP_PRED) {
-      if (i == 0) setInstructionType(InsnType::isPredicate);
+      if (i == 0) insnTypeMetadata_ |= isPredicateMask;
       if (op.access == CS_AC_READ) {
         sourceRegisters_[sourceRegisterCount_] = csRegToRegister(op.pred.reg);
         sourceRegisterCount_++;
@@ -420,12 +420,12 @@ void Instruction::decode() {
         metadata_.groups[i] == AARCH64_GRP_CALL ||
         metadata_.groups[i] == AARCH64_GRP_RET ||
         metadata_.groups[i] == AARCH64_GRP_BRANCH_RELATIVE) {
-      setInstructionType(InsnType::isBranch);
+      insnTypeMetadata_ |= isBranchMask;
     }
   }
 
   // Identify branch type
-  if (isInstruction(InsnType::isBranch)) {
+  if ((insnTypeMetadata_ & isBranchMask)) {
     switch (metadata_.opcode) {
       case Opcode::AArch64_B:  // b label
         branchType_ = BranchType::Unconditional;
@@ -499,137 +499,235 @@ void Instruction::decode() {
         // Exceptions to this is load condition are exclusive store with a
         // success flag as first operand
         if (microOpcode_ != MicroOpcode::STR_DATA) {
-          setInstructionType(InsnType::isStoreAddress);
+          insnTypeMetadata_ |= isStoreAddressMask;
         }
         if (microOpcode_ != MicroOpcode::STR_ADDR) {
-          setInstructionType(InsnType::isStoreData);
+          insnTypeMetadata_ |= isStoreDataMask;
         }
       } else {
-        setInstructionType(InsnType::isLoad);
+        insnTypeMetadata_ |= isLoadMask;
       }
     } else {
       if (microOpcode_ != MicroOpcode::STR_DATA) {
-        setInstructionType(InsnType::isStoreAddress);
+        insnTypeMetadata_ |= isStoreAddressMask;
       }
       if (microOpcode_ != MicroOpcode::STR_ADDR) {
-        setInstructionType(InsnType::isStoreData);
+        insnTypeMetadata_ |= isStoreDataMask;
       }
     }
 
     // LDADD* are considered to be both a load and a store
     if (Opcode::AArch64_LDADDAB <= metadata_.opcode &&
         metadata_.opcode <= Opcode::AArch64_LDADDX) {
-      setInstructionType(InsnType::isLoad);
-      setInstructionType(InsnType::isStoreData);
+      insnTypeMetadata_ |= isLoadMask;
+      insnTypeMetadata_ |= isStoreDataMask;
     }
 
     // CASAL* are considered to be both a load and a store
     if (Opcode::AArch64_CASALB <= metadata_.opcode &&
         metadata_.opcode <= Opcode::AArch64_CASALX) {
-      setInstructionType(InsnType::isLoad);
-      setInstructionType(InsnType::isStoreData);
+      insnTypeMetadata_ |= isLoadMask;
+      insnTypeMetadata_ |= isStoreDataMask;
     }
 
-    if (isInstruction(InsnType::isStoreData)) {
+    // Identify prefetch instructions
+    if (metadata_.opcode == Opcode::AArch64_PRFMui) {
+      insnTypeMetadata_ |= isPrefetchMask;
+    }
+
+    // The following instructions are considered to be atomic
+    // (i.e. load from memory, perform an operation, and then store to
+    // memory atomically)
+    if (metadata_.opcode == Opcode::AArch64_CASALB ||
+        metadata_.opcode == Opcode::AArch64_CASALH ||
+        metadata_.opcode == Opcode::AArch64_CASALW ||
+        metadata_.opcode == Opcode::AArch64_CASALX ||
+        metadata_.opcode == Opcode::AArch64_LDADDALW ||
+        metadata_.opcode == Opcode::AArch64_LDADDALX ||
+        metadata_.opcode == Opcode::AArch64_LDADDLW ||
+        metadata_.opcode == Opcode::AArch64_LDADDW ||
+        metadata_.opcode == Opcode::AArch64_LDCLRALW ||
+        metadata_.opcode == Opcode::AArch64_LDCLRALX ||
+        metadata_.opcode == Opcode::AArch64_LDSETALW ||
+        metadata_.opcode == Opcode::AArch64_LDSETALX) {
+      insnTypeMetadata_ |= isAtomicMask;
+    }
+
+    // The following instructions are considered to be exclusive memory
+    // accesses (i.e. a load will begin an exclusivity monitor on a memory
+    // region to detect any changes, a store will conditionally update memory
+    // if it is permitted to do so and end monitoring, else its result will
+    // indicate the failure to do so)
+
+    // Identify Load-Reserved instructions (aka Load-Link / Load-Locked)
+    if (metadata_.opcode == Opcode::AArch64_LDAXRB ||
+        metadata_.opcode == Opcode::AArch64_LDAXRH ||
+        metadata_.opcode == Opcode::AArch64_LDAXRW ||
+        metadata_.opcode == Opcode::AArch64_LDAXRX ||
+        metadata_.opcode == Opcode::AArch64_LDXRW ||
+        metadata_.opcode == Opcode::AArch64_LDXRX) {
+      insnTypeMetadata_ |= isLoadReservedMask;
+    }
+
+    // Identify Store-Conditional instructions
+    if (metadata_.opcode == Opcode::AArch64_STLXRB ||
+        metadata_.opcode == Opcode::AArch64_STLXRH ||
+        metadata_.opcode == Opcode::AArch64_STLXRW ||
+        metadata_.opcode == Opcode::AArch64_STLXRX ||
+        metadata_.opcode == Opcode::AArch64_STXRW ||
+        metadata_.opcode == Opcode::AArch64_STXRX) {
+      insnTypeMetadata_ |= isStoreCondMask;
+    }
+
+    // The following instructions enforce acquire memory semantics
+    // (i.e. No memory operations on this thread which come after this
+    // instruction in program order can take place before the acquire memory
+    // operation)
+    if (metadata_.opcode == Opcode::AArch64_CASALB ||
+        metadata_.opcode == Opcode::AArch64_CASALH ||
+        metadata_.opcode == Opcode::AArch64_CASALW ||
+        metadata_.opcode == Opcode::AArch64_CASALX ||
+        metadata_.opcode == Opcode::AArch64_LDADDALW ||
+        metadata_.opcode == Opcode::AArch64_LDADDALX ||
+        metadata_.opcode == Opcode::AArch64_LDARB ||
+        metadata_.opcode == Opcode::AArch64_LDARW ||
+        metadata_.opcode == Opcode::AArch64_LDARX ||
+        metadata_.opcode == Opcode::AArch64_LDAXRB ||
+        metadata_.opcode == Opcode::AArch64_LDAXRH ||
+        metadata_.opcode == Opcode::AArch64_LDAXRW ||
+        metadata_.opcode == Opcode::AArch64_LDAXRX ||
+        metadata_.opcode == Opcode::AArch64_LDCLRALW ||
+        metadata_.opcode == Opcode::AArch64_LDCLRALX ||
+        metadata_.opcode == Opcode::AArch64_LDSETALW ||
+        metadata_.opcode == Opcode::AArch64_LDSETALX) {
+      insnTypeMetadata_ |= isAcquireMask;
+    }
+
+    // The following instructions enforce release memory semantics
+    // (i.e. All memory operations on this thread which precede this
+    // instruction in program order must complete before this release memory
+    // operation)
+    if (metadata_.opcode == Opcode::AArch64_CASALB ||
+        metadata_.opcode == Opcode::AArch64_CASALH ||
+        metadata_.opcode == Opcode::AArch64_CASALW ||
+        metadata_.opcode == Opcode::AArch64_CASALX ||
+        metadata_.opcode == Opcode::AArch64_LDADDALW ||
+        metadata_.opcode == Opcode::AArch64_LDADDALX ||
+        metadata_.opcode == Opcode::AArch64_LDADDLW ||
+        metadata_.opcode == Opcode::AArch64_LDCLRALW ||
+        metadata_.opcode == Opcode::AArch64_LDCLRALX ||
+        metadata_.opcode == Opcode::AArch64_LDSETALW ||
+        metadata_.opcode == Opcode::AArch64_LDSETALX ||
+        metadata_.opcode == Opcode::AArch64_STLRB ||
+        metadata_.opcode == Opcode::AArch64_STLRW ||
+        metadata_.opcode == Opcode::AArch64_STLRX ||
+        metadata_.opcode == Opcode::AArch64_STLXRB ||
+        metadata_.opcode == Opcode::AArch64_STLXRH ||
+        metadata_.opcode == Opcode::AArch64_STLXRW ||
+        metadata_.opcode == Opcode::AArch64_STLXRX) {
+      insnTypeMetadata_ |= isReleaseMask;
+    }
+
+    if ((insnTypeMetadata_ & isStoreDataMask)) {
       // Identify store instruction group
       if (AARCH64_REG_Z0 <= metadata_.operands[0].reg &&
           metadata_.operands[0].reg <= AARCH64_REG_Z31) {
-        setInstructionType(InsnType::isSVEData);
+        insnTypeMetadata_ |= isSVEDataMask;
       } else if ((metadata_.operands[0].reg <= AARCH64_REG_S31 &&
                   metadata_.operands[0].reg >= AARCH64_REG_Q0) ||
                  (metadata_.operands[0].reg <= AARCH64_REG_H31 &&
                   metadata_.operands[0].reg >= AARCH64_REG_B0)) {
-        setInstructionType(InsnType::isScalarData);
+        insnTypeMetadata_ |= isScalarDataMask;
       } else if (metadata_.operands[0].is_vreg) {
-        setInstructionType(InsnType::isVectorData);
+        insnTypeMetadata_ |= isVectorDataMask;
       } else if ((metadata_.operands[0].reg >= AARCH64_REG_ZAB0 &&
                   metadata_.operands[0].reg <= AARCH64_REG_ZT0) ||
                  metadata_.operands[0].reg == AARCH64_REG_ZA) {
-        setInstructionType(InsnType::isSMEData);
+        insnTypeMetadata_ |= isSMEDataMask;
       }
     }
   } else if (microOpcode_ == MicroOpcode::STR_DATA) {
     // Edge case for identifying store data micro-operation
-    setInstructionType(InsnType::isStoreData);
+    insnTypeMetadata_ |= isStoreDataMask;
   }
   if (metadata_.opcode == Opcode::AArch64_LDRXl ||
       metadata_.opcode == Opcode::AArch64_LDRSWl) {
     // Literal loads aren't flagged as having a memory operand, so these must
     // be marked as loads manually
-    setInstructionType(InsnType::isLoad);
+    insnTypeMetadata_ |= isLoadMask;
   }
 
   // Identify Logical (bitwise) instructions
   if (logicalOps.find(metadata_.mnemonic) != logicalOps.end()) {
-    setInstructionType(InsnType::isLogical);
+    insnTypeMetadata_ |= isLogicalMask;
   }
 
   // Identify comparison insturctions (excluding atomic LD-CMP-STR)
   if (cmpOps.find(metadata_.mnemonic) != cmpOps.end()) {
-    setInstructionType(InsnType::isCompare);
+    insnTypeMetadata_ |= isCompareMask;
     // Capture those floating point compare instructions with no destination
     // register
     if (sourceRegisterCount_ != 0) {
-      if (!(isInstruction(InsnType::isScalarData) ||
-            isInstruction(InsnType::isVectorData)) &&
+      if (!((insnTypeMetadata_ & isScalarDataMask) ||
+            (insnTypeMetadata_ & isVectorDataMask)) &&
           sourceRegisters_[0].type == RegisterType::VECTOR) {
-        setInstructionType(InsnType::isScalarData);
+        insnTypeMetadata_ |= isScalarDataMask;
       }
     }
   }
 
   // Identify convert instructions
   if (cvtOps.find(metadata_.mnemonic) != cvtOps.end()) {
-    setInstructionType(InsnType::isConvert);
+    insnTypeMetadata_ |= isConvertMask;
     // Capture those floating point convert instructions whose destination
     // register is general purpose
-    if (!(isInstruction(InsnType::isScalarData) ||
-          isInstruction(InsnType::isVectorData) ||
-          isInstruction(InsnType::isSVEData))) {
-      setInstructionType(InsnType::isScalarData);
+    if (!((insnTypeMetadata_ & isScalarDataMask) ||
+          (insnTypeMetadata_ & isVectorDataMask) ||
+          (insnTypeMetadata_ & isSVEDataMask))) {
+      insnTypeMetadata_ |= isScalarDataMask;
     }
   }
 
   // Identify divide or square root operations
   if (divsqrtOps.find(metadata_.mnemonic) != divsqrtOps.end()) {
-    setInstructionType(InsnType::isDivideOrSqrt);
+    insnTypeMetadata_ |= isDivideOrSqrtMask;
   }
 
   // Identify multiply operations
   if (mulOps.find(metadata_.mnemonic) != mulOps.end()) {
-    setInstructionType(InsnType::isMultiply);
+    insnTypeMetadata_ |= isMultiplyMask;
   }
 
   // Catch exceptions to the above identifier assignments
   // Uncaught predicate assignment due to lacking destination register
   if (metadata_.opcode == Opcode::AArch64_PTEST_PP) {
-    setInstructionType(InsnType::isPredicate);
+    insnTypeMetadata_ |= isPredicateMask;
   }
   // Uncaught float data assignment for FMOV move to general instructions
   if (((Opcode::AArch64_FMOVD0 <= metadata_.opcode &&
         metadata_.opcode <= Opcode::AArch64_FMOVS0) ||
        (Opcode::AArch64_FMOVDXHighr <= metadata_.opcode &&
         metadata_.opcode <= Opcode::AArch64_FMOVXHr)) &&
-      !(isInstruction(InsnType::isScalarData) ||
-        isInstruction(InsnType::isVectorData))) {
-    setInstructionType(InsnType::isScalarData);
+      !((insnTypeMetadata_ & isScalarDataMask) ||
+        (insnTypeMetadata_ & isVectorDataMask))) {
+    insnTypeMetadata_ |= isScalarDataMask;
   }
   // Uncaught vector data assignment for SMOV and UMOV instructions
   if ((Opcode::AArch64_SMOVvi16to32 <= metadata_.opcode &&
        metadata_.opcode <= Opcode::AArch64_SMOVvi8to64_idx0) ||
       (Opcode::AArch64_UMOVvi16 <= metadata_.opcode &&
        metadata_.opcode <= Opcode::AArch64_UMOVvi8_idx0)) {
-    setInstructionType(InsnType::isVectorData);
+    insnTypeMetadata_ |= isVectorDataMask;
   }
   // Uncaught float data assignment for FCVT convert to general instructions
   if ((Opcode::AArch64_FCVTASUWDr <= metadata_.opcode &&
        metadata_.opcode <= Opcode::AArch64_FCVT_ZPmZ_StoH) &&
-      !(isInstruction(InsnType::isScalarData) ||
-        isInstruction(InsnType::isVectorData))) {
-    setInstructionType(InsnType::isScalarData);
+      !((insnTypeMetadata_ & isScalarDataMask) ||
+        (insnTypeMetadata_ & isVectorDataMask))) {
+    insnTypeMetadata_ |= isScalarDataMask;
   }
 
-  if (!(isInstruction(InsnType::isSMEData))) {
+  if (!((insnTypeMetadata_ & isSMEDataMask))) {
     // Catch zero register references and pre-complete those operands - not
     // applicable to SME instructions
     for (uint16_t i = 0; i < sourceRegisterCount_; i++) {

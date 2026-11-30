@@ -247,42 +247,30 @@ inline uint8_t getDataSize(cs_aarch64_op op) {
   return 0;
 }
 
-// AArch64 Instruction Identifier Masks
-enum class InsnType : uint32_t {
-  /** Writes scalar values to one or more registers and/or memory locations. */
-  isScalarData = 1 << 0,
-  /** Writes NEON vector values to one or more registers and/or memory
-     locations. */
-  isVectorData = 1 << 1,
-  /** Writes SVE vector values to one or more registers and/or memory locations.
-   */
-  isSVEData = 1 << 2,
-  /** Writes SME matrix values to one or more registers and/or memory locations.
-   */
-  isSMEData = 1 << 3,
-  /** Has a shift operand. */
-  isShift = 1 << 4,
-  /** Is a logical operation. */
-  isLogical = 1 << 5,
-  /** Is a compare operation. */
-  isCompare = 1 << 6,
-  /** Is a convert operation. */
-  isConvert = 1 << 7,
-  /** Is a multiply operation. */
-  isMultiply = 1 << 8,
-  /** Is a divide or square root operation */
-  isDivideOrSqrt = 1 << 9,
-  /** Writes to a predicate register */
-  isPredicate = 1 << 10,
-  /** Is a load operation. */
-  isLoad = 1 << 11,
-  /** Is a store address operation. */
-  isStoreAddress = 1 << 12,
-  /** Is a store data operation. */
-  isStoreData = 1 << 13,
-  /** Is a branch operation. */
-  isBranch = 1 << 14
-};
+/** Masks used for manipulating the insnTypeMetadata associated with an AArch64
+ * Instruction. */
+
+static constexpr uint32_t isScalarDataMask = 0b10000000000000000000000000000000;
+static constexpr uint32_t isVectorDataMask = 0b01000000000000000000000000000000;
+static constexpr uint32_t isSVEDataMask = 0b00100000000000000000000000000000;
+static constexpr uint32_t isSMEDataMask = 0b00010000000000000000000000000000;
+static constexpr uint32_t isNoShiftMask = 0b00001000000000000000000000000000;
+static constexpr uint32_t isLogicalMask = 0b00000100000000000000000000000000;
+static constexpr uint32_t isCompareMask = 0b00000010000000000000000000000000;
+static constexpr uint32_t isConvertMask = 0b00000001000000000000000000000000;
+static constexpr uint32_t isMultiplyMask = 0b00000000100000000000000000000000;
+static constexpr uint32_t isDivideOrSqrtMask = 0b00000000010000000000000000000000;
+static constexpr uint32_t isPredicateMask = 0b00000000001000000000000000000000;
+static constexpr uint32_t isLoadMask = 0b00000000000100000000000000000000;
+static constexpr uint32_t isStoreAddressMask = 0b00000000000010000000000000000000;
+static constexpr uint32_t isStoreDataMask = 0b00000000000001000000000000000000;
+static constexpr uint32_t isBranchMask = 0b00000000000000100000000000000000;
+static constexpr uint32_t isAtomicMask = 0b00000000000000010000000000000000;
+static constexpr uint32_t isAcquireMask = 0b00000000000000001000000000000000;
+static constexpr uint32_t isReleaseMask = 0b00000000000000000100000000000000;
+static constexpr uint32_t isLoadReservedMask = 0b00000000000000000010000000000000;
+static constexpr uint32_t isStoreCondMask = 0b00000000000000000001000000000000;
+static constexpr uint32_t isPrefetchMask = 0b00000000000000000000100000000000;
 
 /** Convert Predicate-as-Counter to Predicate-as-Masks.
  * T represents the element type (i.e. for pg.s, T = uint32_t).
@@ -381,6 +369,24 @@ class Instruction : public simeng::Instruction {
   /** Is this a branch operation? */
   bool isBranch() const override;
 
+  /** Is this a store-conditional operation? */
+  bool isStoreCond() const override;
+
+  /** Is this a load-reserved operation? */
+  bool isLoadReserved() const override;
+
+  /** Is this an atomic operation? */
+  bool isAtomic() const override;
+
+  /** Does this instruction enforce acquire semantics? */
+  bool isAcquire() const override;
+
+  /** Does this instruction enforce release semantics? */
+  bool isRelease() const override;
+
+  /** Is this a prefetch operation? */
+  bool isPrefetch() const override;
+
   /** Retrieve the instruction group this instruction belongs to. */
   uint16_t getGroup() const override;
 
@@ -404,6 +410,9 @@ class Instruction : public simeng::Instruction {
   /** Retrieve the instruction's associated architecture. */
   const Architecture& getArchitecture() const;
 
+  /** Update the result register for a conditional store instruction. */
+  void updateCondStoreResult(const bool success) override;
+
   /** Retrieve the identifier for the first exception that occurred during
    * processing this instruction. */
   InstructionException getException() const;
@@ -412,18 +421,6 @@ class Instruction : public simeng::Instruction {
   /** Process the instruction's metadata to determine source/destination
    * registers. */
   void decode();
-
-  /** Update the instruction's identifier with an additional field. */
-  constexpr void setInstructionType(InsnType identifier) {
-    instructionIdentifier_ |=
-        static_cast<std::underlying_type_t<InsnType>>(identifier);
-  }
-
-  /** Tests whether this instruction has the given identifier set. */
-  constexpr bool isInstruction(InsnType identifier) const {
-    return (instructionIdentifier_ &
-            static_cast<std::underlying_type_t<InsnType>>(identifier));
-  }
 
   /** Generate an ExecutionNotYetImplemented exception. */
   void executionNYI();
@@ -485,10 +482,10 @@ class Instruction : public simeng::Instruction {
   /** Is the micro-operation opcode of the instruction, where appropriate. */
   uint8_t dataSize_ = 0;
 
-  /** Used to denote what type of instruction this is. Utilises the constants in
-   * the `InsnType` namespace allowing each bit to represent a unique
-   * identifier such as `isLoad` or `isMultiply` etc. */
-  uint32_t instructionIdentifier_ = 0;
+  /** Used to denote what type of instruction this is. Each bit is set using the
+   * `is...Mask` constants above, representing a unique identifier such as
+   * `isLoad` or `isMultiply` etc. */
+  uint32_t insnTypeMetadata_ = isNoShiftMask;
 };
 
 }  // namespace aarch64

@@ -80,7 +80,7 @@ void Instruction::decode() {
     case Opcode::RISCV_BGEU:
     case Opcode::RISCV_JAL:
     case Opcode::RISCV_JALR:
-      setInstructionType(InsnType::isBranch);
+      insnTypeMetadata_ |= isBranchMask;
       break;
       // Identify loads/stores
     case Opcode::RISCV_LR_D:
@@ -91,7 +91,12 @@ void Instruction::decode() {
     case Opcode::RISCV_LR_W_AQ:
     case Opcode::RISCV_LR_W_RL:
     case Opcode::RISCV_LR_W_AQ_RL:
-      setInstructionType(InsnType::isAtomic);
+      // These instructions are considered to be Load-reserved
+      // (i.e. will begin an exclusivity monitor on a memory region to
+      // detect any changes). They are also flagged as atomic, which address
+      // generation and operand decoding rely on to identify them.
+      insnTypeMetadata_ |= isLoadReservedMask;
+      insnTypeMetadata_ |= isAtomicMask;
       [[fallthrough]];
     case Opcode::RISCV_LB:
     case Opcode::RISCV_LBU:
@@ -102,7 +107,7 @@ void Instruction::decode() {
     case Opcode::RISCV_LD:
     case Opcode::RISCV_FLW:
     case Opcode::RISCV_FLD:
-      setInstructionType(InsnType::isLoad);
+      insnTypeMetadata_ |= isLoadMask;
       break;
     case Opcode::RISCV_SC_D:
     case Opcode::RISCV_SC_D_AQ:
@@ -112,7 +117,13 @@ void Instruction::decode() {
     case Opcode::RISCV_SC_W_AQ:
     case Opcode::RISCV_SC_W_RL:
     case Opcode::RISCV_SC_W_AQ_RL:
-      setInstructionType(InsnType::isAtomic);
+      // These instructions are considered to be Store-Conditionals
+      // (i.e. will conditionally update memory if it is permitted to do so and
+      // end monitoring, else its result will indicate the failure to do so).
+      // They are also flagged as atomic, which address generation and operand
+      // decoding rely on to identify them.
+      insnTypeMetadata_ |= isStoreCondMask;
+      insnTypeMetadata_ |= isAtomicMask;
       [[fallthrough]];
     case Opcode::RISCV_SB:
     case Opcode::RISCV_SW:
@@ -120,16 +131,115 @@ void Instruction::decode() {
     case Opcode::RISCV_SD:
     case Opcode::RISCV_FSW:
     case Opcode::RISCV_FSD:
-      setInstructionType(InsnType::isStore);
+      insnTypeMetadata_ |= isStoreMask;
       break;
+  }
+
+  // Add acquire (i.e. No memory operations on this thread which come after this
+  // instruction in program order can take place before the acquire memory
+  // operation)
+  // & release (i.e. All memory operations on this thread which precede this
+  // instruction in program order must complete before this release memory
+  // operation) semantics
+  if (metadata_.opcode == Opcode::RISCV_AMOADD_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOADD_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_AMOADD_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOADD_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_LR_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_LR_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_LR_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_LR_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_SC_D_AQ ||
+      metadata_.opcode == Opcode::RISCV_SC_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_SC_W_AQ ||
+      metadata_.opcode == Opcode::RISCV_SC_W_AQ_RL) {
+    insnTypeMetadata_ |= isAcquireMask;
+  }
+  if (metadata_.opcode == Opcode::RISCV_AMOADD_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOADD_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_D_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_W_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOADD_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOADD_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOAND_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAXU_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMAX_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMINU_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOMIN_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOOR_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOSWAP_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_AMOXOR_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_LR_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_LR_D_RL ||
+      metadata_.opcode == Opcode::RISCV_LR_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_LR_W_RL ||
+      metadata_.opcode == Opcode::RISCV_SC_D_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_SC_D_RL ||
+      metadata_.opcode == Opcode::RISCV_SC_W_AQ_RL ||
+      metadata_.opcode == Opcode::RISCV_SC_W_RL) {
+    insnTypeMetadata_ |= isReleaseMask;
   }
 
   if (Opcode::RISCV_AMOADD_D <= metadata_.opcode &&
       metadata_.opcode <= Opcode::RISCV_AMOXOR_W_RL) {
     // Atomics: both load and store
-    setInstructionType(InsnType::isLoad);
-    setInstructionType(InsnType::isStore);
-    setInstructionType(InsnType::isAtomic);
+    insnTypeMetadata_ |= isLoadMask;
+    insnTypeMetadata_ |= isStoreMask;
+    insnTypeMetadata_ |= isAtomicMask;
   }
 
   // Extract explicit register accesses and immediates
@@ -142,11 +252,11 @@ void Instruction::decode() {
       // If opcode is branch or store (but not atomic or jump) the first operand
       // is a source register, for all other instructions the first operand is a
       // destination register
-      if ((isInstruction(InsnType::isBranch) &&
+      if (((insnTypeMetadata_ & isBranchMask) &&
            metadata_.opcode != Opcode::RISCV_JAL &&
            metadata_.opcode != Opcode::RISCV_JALR) ||
-          (isInstruction(InsnType::isStore) &&
-           !isInstruction(InsnType::isAtomic))) {
+          ((insnTypeMetadata_ & isStoreMask) &&
+           !(insnTypeMetadata_ & isAtomicMask))) {
         sourceRegisters_[sourceRegisterCount_] = csRegToRegister(op.reg);
 
         if (sourceRegisters_[sourceRegisterCount_] ==
@@ -230,7 +340,7 @@ void Instruction::decode() {
       (Opcode::RISCV_SRL <= metadata_.opcode &&
        metadata_.opcode <= Opcode::RISCV_SRLW)) {
     // Shift instructions
-    setInstructionType(InsnType::isShift);
+    insnTypeMetadata_ |= isShiftMask;
   }
 
   if ((Opcode::RISCV_XOR <= metadata_.opcode &&
@@ -242,7 +352,7 @@ void Instruction::decode() {
       (Opcode::RISCV_FSGNJN_D <= metadata_.opcode &&
        metadata_.opcode <= Opcode::RISCV_FSGNJ_S)) {
     // Logical instructions
-    setInstructionType(InsnType::isLogical);
+    insnTypeMetadata_ |= isLogicalMask;
   }
 
   if ((Opcode::RISCV_SLT <= metadata_.opcode &&
@@ -254,7 +364,7 @@ void Instruction::decode() {
       (Opcode::RISCV_FMAX_D <= metadata_.opcode &&
        metadata_.opcode <= Opcode::RISCV_FMIN_S)) {
     // Compare instructions
-    setInstructionType(InsnType::isCompare);
+    insnTypeMetadata_ |= isCompareMask;
   }
 
   if ((Opcode::RISCV_MUL <= metadata_.opcode &&
@@ -266,7 +376,7 @@ void Instruction::decode() {
       (Opcode::RISCV_FNMADD_D <= metadata_.opcode &&
        metadata_.opcode <= Opcode::RISCV_FNMSUB_S)) {
     // Multiply instructions
-    setInstructionType(InsnType::isMultiply);
+    insnTypeMetadata_ |= isMultiplyMask;
   }
 
   if ((Opcode::RISCV_REM <= metadata_.opcode &&
@@ -278,7 +388,7 @@ void Instruction::decode() {
       (Opcode::RISCV_FSQRT_D <= metadata_.opcode &&
        metadata_.opcode <= Opcode::RISCV_FSQRT_S)) {
     // Divide instructions
-    setInstructionType(InsnType::isDivide);
+    insnTypeMetadata_ |= isDivideMask;
   }
 
   if ((metadata_.opcode >= Opcode::RISCV_FADD_D &&
@@ -286,10 +396,10 @@ void Instruction::decode() {
       (metadata_.opcode >= Opcode::RISCV_FEQ_D &&
        metadata_.opcode <= Opcode::RISCV_FSW)) {
     // Floating point operation
-    setInstructionType(InsnType::isFloat);
+    insnTypeMetadata_ |= isFloatMask;
     if ((metadata_.opcode >= Opcode::RISCV_FCVT_D_L &&
          metadata_.opcode <= Opcode::RISCV_FCVT_W_S)) {
-      setInstructionType(InsnType::isConvert);
+      insnTypeMetadata_ |= isConvertMask;
     }
   }
 

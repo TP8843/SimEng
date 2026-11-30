@@ -9,34 +9,34 @@ namespace riscv {
 
 span<const memory::MemoryAccessTarget> Instruction::generateAddresses() {
   assert(
-      (isInstruction(InsnType::isLoad) || isInstruction(InsnType::isStore)) &&
+      ((insnTypeMetadata_ & isLoadMask) || (insnTypeMetadata_ & isStoreMask)) &&
       "generateAddresses called on non-load-or-store instruction");
 
   uint64_t address;
-  if (isInstruction(InsnType::isLoad) && isInstruction(InsnType::isStore) &&
-      isInstruction(InsnType::isAtomic)) {
+  if ((insnTypeMetadata_ & isLoadMask) && (insnTypeMetadata_ & isStoreMask) &&
+      (insnTypeMetadata_ & isAtomicMask)) {
     // Atomics
     // Metadata operands[2] corresponds to instruction sourceRegValues[1]
     assert(metadata_.operands[2].type == RISCV_OP_MEM &&
            "metadata_ operand not of correct type during RISC-V address "
            "generation");
     address = sourceValues_[1].get<uint64_t>();
-  } else if (isInstruction(InsnType::isLoad) &&
-             isInstruction(InsnType::isAtomic)) {
+  } else if ((insnTypeMetadata_ & isLoadMask) &&
+             (insnTypeMetadata_ & isAtomicMask)) {
     // Load reserved
     // Metadata operands[1] corresponds to instruction sourceRegValues[0]
     assert(metadata_.operands[1].type == RISCV_OP_MEM &&
            "metadata_ operand not of correct type during RISC-V address "
            "generation");
     address = sourceValues_[0].get<uint64_t>();
-  } else if (isInstruction(InsnType::isStore) &&
-             isInstruction(InsnType::isAtomic)) {
+  } else if ((insnTypeMetadata_ & isStoreMask) &&
+             (insnTypeMetadata_ & isAtomicMask)) {
     // Store conditional
     assert(metadata_.operands[2].type == RISCV_OP_MEM &&
            "metadata_ operand not of correct type during RISC-V address "
            "generation");
     address = sourceValues_[1].get<uint64_t>();
-  } else if (isInstruction(InsnType::isLoad)) {
+  } else if ((insnTypeMetadata_ & isLoadMask)) {
     assert(metadata_.operands[1].type == RISCV_OP_MEM &&
            "metadata_ operand not of correct type during RISC-V address "
            "generation");

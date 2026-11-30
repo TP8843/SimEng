@@ -125,11 +125,29 @@ class Instruction {
    * deal with the supply of data to be stored)? */
   virtual bool isStoreData() const = 0;
 
+  /** Is this a store conditional operation? */
+  virtual bool isStoreCond() const = 0;
+
   /** Is this a load operation? */
   virtual bool isLoad() const = 0;
 
+  /** Is this a load-reserved operation? */
+  virtual bool isLoadReserved() const = 0;
+
   /** Is this a branch operation? */
   virtual bool isBranch() const = 0;
+
+  /** Is this an atomic operation? */
+  virtual bool isAtomic() const = 0;
+
+  /** Does this instruction enforce acquire semantics? */
+  virtual bool isAcquire() const = 0;
+
+  /** Does this instruction enforce release semantics? */
+  virtual bool isRelease() const = 0;
+
+  /** Is this a prefetch operation? */
+  virtual bool isPrefetch() const = 0;
 
   /** Retrieve the instruction group this instruction belongs to. */
   virtual uint16_t getGroup() const = 0;
@@ -359,6 +377,10 @@ class Instruction {
   /** An arbitrary index value for the micro-operation. Its use is based on the
    * implementation of specific micro-operations. */
   int microOpIndex_ = 0;
+
+  /** If the instruction is a conditional store, indicates whether the result
+   * register has been updated based on store's success or failure. */
+  bool condResultReady_ = false;
 };
 
 }  // namespace simeng

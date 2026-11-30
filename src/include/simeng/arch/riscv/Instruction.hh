@@ -44,31 +44,23 @@ enum class InstructionException {
   PipelineFlush
 };
 
-// RISC-V Instruction Identifier Masks
-enum class InsnType : uint16_t {
-  /** Is this a store operation? */
-  isStore = 1 << 0,
-  /** Is this a load operation? */
-  isLoad = 1 << 1,
-  /** Is this a branch operation? */
-  isBranch = 1 << 2,
-  /** Is this a multiply operation? */
-  isMultiply = 1 << 3,
-  /** Is this a divide operation? */
-  isDivide = 1 << 4,
-  /** Is this a shift operation? */
-  isShift = 1 << 5,
-  /** Is this an atomic instruction? */
-  isAtomic = 1 << 6,
-  /** Is this a logical instruction? */
-  isLogical = 1 << 7,
-  /** Is this a compare instruction? */
-  isCompare = 1 << 8,
-  /** Is this a floating point operation? */
-  isFloat = 1 << 9,
-  /** Is this a floating point <-> integer convert operation? */
-  isConvert = 1 << 10,
-};
+/** Masks used for manipulating the insnTypeMetadata associated with a RISC-V
+ * Instruction. */
+static constexpr uint16_t isStoreMask = 0b1000000000000000;
+static constexpr uint16_t isLoadMask = 0b0100000000000000;
+static constexpr uint16_t isBranchMask = 0b0010000000000000;
+static constexpr uint16_t isMultiplyMask = 0b0001000000000000;
+static constexpr uint16_t isDivideMask = 0b0000100000000000;
+static constexpr uint16_t isShiftMask = 0b0000010000000000;
+static constexpr uint16_t isAtomicMask = 0b0000001000000000;
+static constexpr uint16_t isLogicalMask = 0b0000000100000000;
+static constexpr uint16_t isCompareMask = 0b0000000010000000;
+static constexpr uint16_t isAcquireMask = 0b0000000001000000;
+static constexpr uint16_t isReleaseMask = 0b0000000000100000;
+static constexpr uint16_t isLoadReservedMask = 0b0000000000010000;
+static constexpr uint16_t isStoreCondMask = 0b0000000000001000;
+static constexpr uint16_t isConvertMask = 0b0000000000000100;
+static constexpr uint16_t isFloatMask = 0b0000000000000010;
 
 /** The maximum number of source registers any supported RISC-V instruction
  * can have. */
@@ -140,6 +132,24 @@ class Instruction : public simeng::Instruction {
   /** Is this a branch operation? */
   bool isBranch() const override;
 
+  /** Is this a store-conditional operation? */
+  bool isStoreCond() const override;
+
+  /** Is this a load-reserved operation? */
+  bool isLoadReserved() const override;
+
+  /** Is this an atomic operation? */
+  bool isAtomic() const override;
+
+  /** Does this instruction enforce acquire semantics? */
+  bool isAcquire() const override;
+
+  /** Does this instruction enforce release semantics? */
+  bool isRelease() const override;
+
+  /** Is this a prefetch operation? */
+  bool isPrefetch() const override;
+
   /** Retrieve the instruction group this instruction belongs to. */
   uint16_t getGroup() const override;
 
@@ -162,6 +172,9 @@ class Instruction : public simeng::Instruction {
 
   /** Retrieve the instruction's associated architecture. */
   const Architecture& getArchitecture() const;
+
+  /** Update the result register for a conditional store instruction. */
+  void updateCondStoreResult(const bool success) override;
 
   /** Retrieve the identifier for the first exception that occurred during
    * processing this instruction. */
@@ -218,10 +231,10 @@ class Instruction : public simeng::Instruction {
    * to determine execution readiness. */
   uint16_t sourceOperandsPending_ = 0;
 
-  /** Used to denote what type of instruction this is. Utilises the constants in
-   * the `InsnType` namespace allowing each bit to represent a unique
-   * identifier such as `isLoad` or `isMultiply` etc. */
-  uint16_t instructionIdentifier_ = 0;
+  /** Used to denote what type of instruction this is. Each bit is set using the
+   * `is...Mask` constants above, representing a unique identifier such as
+   * `isLoad` or `isMultiply` etc. */
+  uint32_t insnTypeMetadata_ = 0;
 };
 
 }  // namespace riscv
