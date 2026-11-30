@@ -6,7 +6,7 @@
 #include "simeng/Register.hh"
 #include "simeng/RegisterValue.hh"
 #include "simeng/branchpredictors/BranchPrediction.hh"
-#include "simeng/memory/MemoryInterface.hh"
+#include "simeng/memory/MemRequests.hh"
 #include "simeng/span.hh"
 
 using InstructionException = short;
@@ -64,20 +64,58 @@ class Instruction {
   virtual span<const memory::MemoryAccessTarget> generateAddresses() = 0;
 
   /** Retrieve previously generated memory addresses. */
-  virtual span<const memory::MemoryAccessTarget> getGeneratedAddresses()
-      const = 0;
+  virtual span<const memory::MemoryAccessTarget> getGeneratedAddresses() const {
+      return {memoryAddresses_.data(), memoryAddresses_.size()};
+  }
 
   /** Provide data from a requested memory address. */
   virtual void supplyData(uint64_t address, const RegisterValue& data) = 0;
 
+  /** Update the result register for a conditional store instruction. */
+  virtual void updateCondStoreResult(const bool success) = 0;
+
   /** Retrieve supplied memory data. */
-  virtual span<const RegisterValue> getData() const = 0;
+  virtual span<const RegisterValue> getData() const {
+      return {memoryData_.data(), memoryData_.size()};
+  }
+
+  virtual bool hasData(uint16_t i) const {
+      if (i >= memoryData_.size()) return false;
+      return memoryData_[i].size() != 0;
+  }
+
+  /** Retrieve the pending translation state for this instruction. */
+  memory::pendingState getPendingTranslation() const {
+      return pendingTranslation_;
+  }
+
+  /** Set the pending translation state for this instruction. */
+  void setPendingTranslation(memory::pendingState pendingTranslation) {
+      pendingTranslation_ = pendingTranslation;
+  }
+
+  void setReadTLBRet(bool readTLBRet) { readTLBRet_ = readTLBRet; }
+  bool getReadTLBRet() const { return readTLBRet_; }
+  void setCycleMemSent(uint64_t cycleMemSent) { cycleMemSent_ = cycleMemSent; }
+  uint64_t getCycleMemSent() const { return cycleMemSent_; }
+  void setCycleMemRecv(uint64_t cycleMemRecv) { cycleMemRecv_ = cycleMemRecv; }
+  uint64_t getCycleMemRecv() const { return cycleMemRecv_; }
 
   /** Retrieve branch type. */
-  virtual BranchType getBranchType() const = 0;
+  virtual BranchType getBranchType() const {
+      return branchType_;
+  }
 
   /** Retrieve a branch offset from the instruction's metadata if known. */
-  virtual int64_t getKnownOffset() const = 0;
+  virtual int64_t getKnownOffset() const {
+      return knownOffset_;
+  }
+
+  /** Returns whether the result register has been updated following a
+   * conditional store. */
+  virtual bool isCondResultReady() const {
+      return condResultReady_;
+  }
 
   /** Is this a store address operation (a subcategory of store operations which
    * deal with the generation of store addresses to store data at)? */
@@ -204,7 +242,6 @@ class Instruction {
   /** Get arbitrary micro-operation index. */
   int getMicroOpIndex() const { return microOpIndex_; }
 
- protected:
   /** Set the accessed memory addresses, and create a corresponding memory data
    * vector. */
   void setMemoryAddresses(
@@ -214,6 +251,7 @@ class Instruction {
     dataPending_ = addresses.size();
   }
 
+ protected:
   /** Set the accessed memory addresses, and create a corresponding memory data
    * vector. */
   void setMemoryAddresses(std::vector<memory::MemoryAccessTarget>&& addresses) {
@@ -273,8 +311,14 @@ class Instruction {
    * corresponds to a `memoryAddresses` entry. */
   std::vector<RegisterValue> memoryData_;
 
+  memory::pendingState pendingTranslation_ = memory::pendingState::NONE;
+
+  bool readTLBRet_ = false;
+  uint64_t cycleMemSent_ = 0;
+  uint64_t cycleMemRecv_ = 0;
+
   /** The number of data items that still need to be supplied. */
-  uint8_t dataPending_ = 0;
+  uint16_t dataPending_ = 0;
 
   // Branches
   /** The predicted branching result. */

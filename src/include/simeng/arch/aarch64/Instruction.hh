@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <iostream>
 #include <unordered_map>
 
 #include "simeng/Instruction.hh"
@@ -363,20 +364,8 @@ class Instruction : public simeng::Instruction {
   /** Generate memory addresses this instruction wishes to access. */
   span<const memory::MemoryAccessTarget> generateAddresses() override;
 
-  /** Retrieve previously generated memory addresses. */
-  span<const memory::MemoryAccessTarget> getGeneratedAddresses() const override;
-
   /** Provide data from a requested memory address. */
   void supplyData(uint64_t address, const RegisterValue& data) override;
-
-  /** Retrieve supplied memory data. */
-  span<const RegisterValue> getData() const override;
-
-  /** Retrieve branch type. */
-  BranchType getBranchType() const override;
-
-  /** Retrieve a branch offset from the instruction's metadata if known. */
-  int64_t getKnownOffset() const override;
 
   /** Is this a store address operation (a subcategory of store operations which
    * deal with the generation of store addresses to store data at)? */

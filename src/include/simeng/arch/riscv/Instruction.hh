@@ -123,20 +123,8 @@ class Instruction : public simeng::Instruction {
   /** Generate memory addresses this instruction wishes to access. */
   span<const memory::MemoryAccessTarget> generateAddresses() override;
 
-  /** Retrieve previously generated memory addresses. */
-  span<const memory::MemoryAccessTarget> getGeneratedAddresses() const override;
-
   /** Provide data from a requested memory address. */
   void supplyData(uint64_t address, const RegisterValue& data) override;
-
-  /** Retrieve supplied memory data. */
-  span<const RegisterValue> getData() const override;
-
-  /** Retrieve branch type. */
-  BranchType getBranchType() const override;
-
-  /** Retrieve a branch offset from the instruction's metadata if known. */
-  int64_t getKnownOffset() const override;
 
   /** Is this a store address operation (a subcategory of store operations which
    * deal with the generation of store addresses to store data at)? */
@@ -183,18 +171,6 @@ class Instruction : public simeng::Instruction {
   /** Process the instruction's metadata to determine source/destination
    * registers. */
   void decode();
-
-  /** Update the instruction's identifier with an additional field. */
-  constexpr void setInstructionType(InsnType identifier) {
-    instructionIdentifier_ |=
-        static_cast<std::underlying_type_t<InsnType>>(identifier);
-  }
-
-  /** Tests whether this instruction has the given identifier set. */
-  constexpr bool isInstruction(InsnType identifier) const {
-    return (instructionIdentifier_ &
-            static_cast<std::underlying_type_t<InsnType>>(identifier));
-  }
 
   /** For instructions with a valid rm field, extract the rm value and change
    * the CPP rounding mode accordingly, then call the function "operation"
