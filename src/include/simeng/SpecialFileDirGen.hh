@@ -4,8 +4,11 @@
 #include <string>
 
 #include "simeng/config/SimInfo.hh"
+#include "simeng/version.hh"
 
 namespace simeng {
+static const std::string specialFilesDir_ = SIMENG_BUILD_DIR "/specialFiles";
+
 class SpecialFileDirGen {
  public:
   /** Construct a SpecialFileDirGen class by reading in the YAML file and
