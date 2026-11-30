@@ -23,6 +23,7 @@ TEST(ConfigTest, Default) {
       aarch64_sysreg::AARCH64_SYSREG_TPIDR_EL0,
       aarch64_sysreg::AARCH64_SYSREG_MIDR_EL1,
       aarch64_sysreg::AARCH64_SYSREG_CNTVCT_EL0,
+      aarch64_sysreg::AARCH64_SYSREG_CNTFRQ_EL0,
       aarch64_sysreg::AARCH64_SYSREG_PMCCNTR_EL0,
       aarch64_sysreg::AARCH64_SYSREG_SVCR,
       aarch64_sysreg::AARCH64_SYSREG_TPIDR2_EL0};

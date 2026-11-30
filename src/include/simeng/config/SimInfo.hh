@@ -37,8 +37,20 @@ class SimInfo {
   /** A function to generate a default config file based on a passed ISA. */
   static void generateDefault(ISA isa, bool force = false);
 
+  /** A utility function to get a value, of a specified type, from a config
+   * option. */
+  template <typename T>
+  static T getValue(ryml::ConstNodeRef node) {
+    T val;
+    node >> val;
+    return val;
+  }
+
   /** A getter function to retrieve the config file path. */
   static std::string getConfigPath();
+
+  /** A setter function to set the config file path. */
+  static std::string setConfigPath(std::string path);
 
   /** A getter function to retrieve the simulation mode of the current SimEng
    * instance. */
@@ -71,6 +83,10 @@ class SimInfo {
   /** A getter function to retrieve a vector of Capstone sysreg enums for
    * all the system registers that should be utilised in simulation. */
   static const std::vector<uint64_t>& getSysRegVec();
+
+  /** A getter function to retrieve the index of a Capstone sysreg enum within
+   * the system register vector. */
+  static uint32_t getSysRegVecIndex(uint64_t sysReg);
 
   /** A getter function to retrieve whether or not the special files
    * directories should be generated. */

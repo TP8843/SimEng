@@ -25,7 +25,7 @@ void SimInfo::generateDefault(ISA isa, bool force) {
     getInstance()->modelConfig_.reGenerateDefault(ISA::RV64, force);
 
   // Update config path to be the default string
-  getInstance()->configFilePath_ = DEFAULT_STR;
+  getInstance()->setConfigPath(DEFAULT_STR);
 
   // Replace the validated config with the new default config
   getInstance()->validatedConfig_ = getInstance()->modelConfig_.getConfig();
@@ -34,6 +34,10 @@ void SimInfo::generateDefault(ISA isa, bool force) {
 }
 
 std::string SimInfo::getConfigPath() { return getInstance()->configFilePath_; }
+
+std::string SimInfo::setConfigPath(std::string path) {
+  return getInstance()->configFilePath_ = path;
+}
 
 SimulationMode SimInfo::getSimMode() { return getInstance()->mode_; }
 
@@ -57,6 +61,17 @@ const std::vector<uint16_t>& SimInfo::getPhysRegQuantities() {
 
 const std::vector<uint64_t>& SimInfo::getSysRegVec() {
   return getInstance()->archInfo_->getSysRegEnums();
+}
+
+uint32_t SimInfo::getSysRegVecIndex(uint64_t sysReg) {
+  const auto& sysRegVec = getInstance()->archInfo_->getSysRegEnums();
+  auto regItr = std::find(sysRegVec.begin(), sysRegVec.end(), sysReg);
+  assert(regItr != sysRegVec.end() &&
+         "[SimEng:SimInfo] System register was not defined in the System "
+         "Register Vector. Please ensure it is included in "
+         "config::SimInfo::sysRegisterEnums_.");
+  
+  return regItr - sysRegVec.begin();
 }
 
 bool SimInfo::getGenSpecFiles() { return getInstance()->genSpecialFiles_; }
