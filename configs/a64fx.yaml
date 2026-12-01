@@ -15,6 +15,7 @@ Fetch:
 Process-Image:
   Heap-Size: 1073741824
   Stack-Size: 1048576
+  Mmap-Size: 1073741824
 Register-Set:
   GeneralPurpose-Count: 96
   FloatingPoint/SVE-Count: 128
@@ -40,12 +41,13 @@ Branch-Predictor:
   TAGE-Table-Bits: 12
   Num-TAGE-Tables: 6
   Tag-Length: 8
-L1-Data-Memory:
-  Interface-Type: Fixed
-L1-Instruction-Memory:
-  Interface-Type: Flat
+Memory-Hierarchy:
+  Cache-Line-Width: 256
+  DRAM:
+    Interface-Type: Fixed
+    Access-Latency: 5
+    Size: 2684354560 # 2.5 GiB
 LSQ-L1-Interface:
-  Access-Latency: 5
   Exclusive: True
   Load-Bandwidth: 128
   Store-Bandwidth: 64
