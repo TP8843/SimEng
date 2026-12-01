@@ -12,9 +12,7 @@ namespace riscv {
 class RiscVInstructionTest : public testing::Test {
  public:
   RiscVInstructionTest()
-      : os(config::SimInfo::getConfig()["CPU-Info"]["Special-File-Dir-Path"]
-               .as<std::string>()),
-        arch(os) {
+      : arch() {
     // Create InstructionMetadata objects
     cs_open(CS_ARCH_RISCV, CS_MODE_RISCV64, &capstoneHandle);
     cs_option(capstoneHandle, CS_OPT_DETAIL, CS_OPT_ON);
@@ -79,7 +77,6 @@ class RiscVInstructionTest : public testing::Test {
   // A Capstone decoding library handle, for decoding instructions.
   csh capstoneHandle;
 
-  kernel::Linux os;
   Architecture arch;
 
   std::unique_ptr<InstructionMetadata> divMetadata;
@@ -386,14 +383,14 @@ TEST_F(RiscVInstructionTest, supplyData) {
   insn.generateAddresses();
   auto generatedAddresses = insn.getGeneratedAddresses();
   EXPECT_EQ(generatedAddresses.size(), 1);
-  EXPECT_EQ(generatedAddresses[0].address, 0x480);
+  EXPECT_EQ(generatedAddresses[0].vaddr, 0x480);
   EXPECT_EQ(generatedAddresses[0].size, 1);
 
   // Supply required data
   EXPECT_FALSE(insn.hasAllData());
   std::vector<RegisterValue> data = {{123, 1}};
   EXPECT_EQ(generatedAddresses.size(), data.size());
-  insn.supplyData(generatedAddresses[0].address, data[0]);
+  insn.supplyData(generatedAddresses[0].vaddr, data[0]);
   // Ensure data was supplied correctly
   auto retrievedData = insn.getData();
   for (size_t i = 0; i < retrievedData.size(); i++) {
@@ -425,12 +422,12 @@ TEST_F(RiscVInstructionTest, supplyData_dataAbort) {
   insn.generateAddresses();
   auto generatedAddresses = insn.getGeneratedAddresses();
   EXPECT_EQ(generatedAddresses.size(), 1);
-  EXPECT_EQ(generatedAddresses[0].address, 0x480);
+  EXPECT_EQ(generatedAddresses[0].vaddr, 0x480);
   EXPECT_EQ(generatedAddresses[0].size, 1);
 
   // Trigger data abort
   EXPECT_FALSE(insn.exceptionEncountered());
-  insn.supplyData(generatedAddresses[0].address, RegisterValue());
+  insn.supplyData(generatedAddresses[0].vaddr, RegisterValue());
   EXPECT_TRUE(insn.exceptionEncountered());
   EXPECT_EQ(insn.getException(), InstructionException::DataAbort);
 }

@@ -309,7 +309,7 @@ TEST_P(LoadStoreQueueTest, Load) {
 
   // Check that the LSQ supplies the right data to the instruction
   EXPECT_CALL(*loadUop,
-              supplyData(addresses[0].address,
+              supplyData(addresses[0].vaddr,
                          Property(&RegisterValue::get<uint8_t>, data[0])))
       .Times(1);
 
@@ -432,7 +432,7 @@ TEST_P(LoadStoreQueueTest, LoadStore) {
 
   // Check that the LSQ supplies the right data to the instruction
   EXPECT_CALL(*loadStoreUop,
-              supplyData(addresses[0].address,
+              supplyData(addresses[0].vaddr,
                          Property(&RegisterValue::get<uint8_t>, data[0])))
       .Times(1);
 
@@ -895,7 +895,7 @@ TEST_P(LoadStoreQueueTest, SupplyDataToConfliction) {
   // The one access which does exactly conflict with a store access should get
   // its data supplied on the store's commitment
   EXPECT_CALL(*loadUop,
-              supplyData(loadAddresses[0].address,
+              supplyData(loadAddresses[0].vaddr,
                          Property(&RegisterValue::get<uint8_t>, storeData[0])))
       .Times(1);
   queue.commitStore(storeUopPtr);

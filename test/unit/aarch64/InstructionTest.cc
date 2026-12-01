@@ -11,10 +11,7 @@ namespace aarch64 {
 // AArch64 Instruction Tests
 class AArch64InstructionTest : public testing::Test {
  public:
-  AArch64InstructionTest()
-      : os(config::SimInfo::getConfig()["CPU-Info"]["Special-File-Dir-Path"]
-               .as<std::string>()),
-        arch(os) {
+  AArch64InstructionTest() {
     // Create InstructionMetadata objects
     cs_open(CS_ARCH_AARCH64, CS_MODE_ARM, &capstoneHandle);
     cs_option(capstoneHandle, CS_OPT_DETAIL, CS_OPT_ON);
@@ -93,7 +90,6 @@ class AArch64InstructionTest : public testing::Test {
   // A Capstone decoding library handle, for decoding instructions.
   csh capstoneHandle;
 
-  kernel::Linux os;
   Architecture arch;
 
   std::unique_ptr<InstructionMetadata> fdivMetadata;
@@ -421,7 +417,7 @@ TEST_F(AArch64InstructionTest, supplyData) {
   auto generatedAddresses = insn.getGeneratedAddresses();
   EXPECT_EQ(generatedAddresses.size(), 2);
   for (size_t i = 0; i < generatedAddresses.size(); i++) {
-    EXPECT_EQ(generatedAddresses[i].address, 0x480 + (i * 0x8));
+    EXPECT_EQ(generatedAddresses[i].vaddr, 0x480 + (i * 0x8));
     EXPECT_EQ(generatedAddresses[i].size, 8);
   }
 
@@ -430,7 +426,7 @@ TEST_F(AArch64InstructionTest, supplyData) {
   std::vector<RegisterValue> data = {{123, 8}, {456, 8}};
   EXPECT_EQ(generatedAddresses.size(), data.size());
   for (size_t i = 0; i < generatedAddresses.size(); i++) {
-    insn.supplyData(generatedAddresses[i].address, data[i]);
+    insn.supplyData(generatedAddresses[i].vaddr, data[i]);
   }
   // Ensure data was supplied correctly
   auto retrievedData = insn.getData();
@@ -465,13 +461,13 @@ TEST_F(AArch64InstructionTest, supplyData_dataAbort) {
   auto generatedAddresses = insn.getGeneratedAddresses();
   EXPECT_EQ(generatedAddresses.size(), 2);
   for (size_t i = 0; i < generatedAddresses.size(); i++) {
-    EXPECT_EQ(generatedAddresses[i].address, 0x480 + (i * 0x8));
+    EXPECT_EQ(generatedAddresses[i].vaddr, 0x480 + (i * 0x8));
     EXPECT_EQ(generatedAddresses[i].size, 8);
   }
 
   // Trigger data abort
   EXPECT_FALSE(insn.exceptionEncountered());
-  insn.supplyData(generatedAddresses[0].address, RegisterValue());
+  insn.supplyData(generatedAddresses[0].vaddr, RegisterValue());
   EXPECT_TRUE(insn.exceptionEncountered());
   EXPECT_EQ(insn.getException(), InstructionException::DataAbort);
 }

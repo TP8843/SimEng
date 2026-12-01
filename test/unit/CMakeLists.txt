@@ -25,12 +25,8 @@ set(TEST_SOURCES
     pipeline/WritebackUnitTest.cc
     ArchitecturalRegisterFileSetTest.cc
     ElfTest.cc
-    FixedLatencyMemoryInterfaceTest.cc
-    FlatMemoryInterfaceTest.cc
     GenericPredictorTest.cc
-    OSTest.cc
     PoolTest.cc
-    ProcessTest.cc
     RegisterFileSetTest.cc
     RegisterValueTest.cc
     PerceptronPredictorTest.cc

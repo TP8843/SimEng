@@ -3,6 +3,7 @@
 #include "../MockInstruction.hh"
 #include "../MockMemoryInterface.hh"
 #include "gmock/gmock.h"
+#include "gtest/gtest.h"
 #include "simeng/ArchitecturalRegisterFileSet.hh"
 #include "simeng/arch/aarch64/Architecture.hh"
 #include "simeng/arch/aarch64/ExceptionHandler.hh"
@@ -12,25 +13,24 @@ namespace simeng {
 namespace arch {
 namespace aarch64 {
 
+using ::testing::_;
+using ::testing::AnyNumber;
 using ::testing::HasSubstr;
+using ::testing::Not;
 using ::testing::Return;
 using ::testing::ReturnRef;
 
 class AArch64ExceptionHandlerTest : public ::testing::Test {
  public:
   AArch64ExceptionHandlerTest()
-      : kernel(config::SimInfo::getConfig()["CPU-Info"]["Special-File-Dir-Path"]
-                   .as<std::string>()),
-        arch(kernel),
+      : arch(),
         physRegFileSet(config::SimInfo::getArchRegStruct()),
         archRegFileSet(physRegFileSet),
-        core(memory, arch, config::SimInfo::getArchRegStruct()) {}
+        core() {}
 
  protected:
   ConfigInit configInit = ConfigInit(config::ISA::AArch64, "");
 
-  MockMemoryInterface memory;
-  kernel::Linux kernel;
   Architecture arch;
 
   RegisterFileSet physRegFileSet;
@@ -49,6 +49,39 @@ class AArch64ExceptionHandlerTest : public ::testing::Test {
   static constexpr Register R4 = {RegisterType::GENERAL, 4};
   static constexpr Register R5 = {RegisterType::GENERAL, 5};
   static constexpr Register R8 = {RegisterType::GENERAL, 8};
+
+  /** Core ID and thread ID reported by the mocked core. */
+  static constexpr uint16_t coreId = 3;
+  static constexpr uint64_t tid = 42;
+
+  /** Create an instruction which raises the given `exception`, located at
+   * `insnAddr`. For a SupervisorCall, the syscall itself is defined by the
+   * values in `archRegFileSet` (x8 = syscall number, x0-x5 = arguments). */
+  std::shared_ptr<Instruction> createExceptionInsn(
+      uint64_t insnAddr,
+      InstructionException exception = InstructionException::SupervisorCall) {
+    MacroOp uops;
+    arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
+                   uops);
+    auto insn = std::make_shared<Instruction>(
+        arch, static_cast<Instruction*>(uops[0].get())->getMetadata(),
+        exception);
+    insn->setInstructionAddress(insnAddr);
+    return insn;
+  }
+
+  /** Configure the mocked core getters used whilst handling a syscall. They
+   * may be called any number of times (e.g. printException() queries the
+   * thread ID on every line), so don't constrain the call counts. */
+  void setUpCoreMocks() {
+    ON_CALL(core, getArchitecturalRegisterFileSet())
+        .WillByDefault(ReturnRef(archRegFileSet));
+    ON_CALL(core, getCoreId()).WillByDefault(Return(coreId));
+    ON_CALL(core, getCurrentTID()).WillByDefault(Return(tid));
+    EXPECT_CALL(core, getArchitecturalRegisterFileSet()).Times(AnyNumber());
+    EXPECT_CALL(core, getCoreId()).Times(AnyNumber());
+    EXPECT_CALL(core, getCurrentTID()).Times(AnyNumber());
+  }
 };
 
 // The following exceptions are tested in /test/regression/aarch64/Exception.cc
@@ -57,36 +90,29 @@ class AArch64ExceptionHandlerTest : public ::testing::Test {
 // - InstructionException::SMZAUpdate
 // All system calls are tested in /test/regression/aarch64/Syscall.cc
 
-// Test that a syscall is processed sucessfully
-TEST_F(AArch64ExceptionHandlerTest, testSyscall) {
-  // Create "syscall" instruction
-  uint64_t insnAddr = 0x4;
-  MacroOp uops;
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  InstructionException exception = InstructionException::SupervisorCall;
-  std::shared_ptr<Instruction> insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  insn->setInstructionAddress(insnAddr);
+// Test that uname syscall is processed sucessfully
+TEST_F(AArch64ExceptionHandlerTest, testSyscall_uname) {
+  // Create ExceptionHandler
+  ExceptionHandler handler(core);
 
+  const uint64_t insnAddr = 0x4;
+  std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
+  
   // Setup register file for `uname` syscall (chosen as minimal functionality)
   archRegFileSet.set(R0, RegisterValue(1234, 8));
   archRegFileSet.set(R8, RegisterValue(160, 8));
 
-  // Create ExceptionHandler
-  ExceptionHandler handler(insn, core, memory, kernel);
+  // Register `uname` syscall to handler
+  handler.registerException(insn);
 
-  // Tick exceptionHandler
-  ON_CALL(core, getArchitecturalRegisterFileSet())
-      .WillByDefault(ReturnRef(archRegFileSet));
-  EXPECT_CALL(core, getArchitecturalRegisterFileSet()).Times(1);
-  bool retVal = handler.tick();
+  setUpCoreMocks();
+  
+  EXPECT_TRUE(handler.tick());
   ExceptionResult result = handler.getResult();
 
-  EXPECT_TRUE(retVal);
   EXPECT_FALSE(result.fatal);
   EXPECT_EQ(result.instructionAddress, insnAddr + 4);
-  EXPECT_EQ(result.stateChange.type, ChangeType::REPLACEMENT);
+  EXPECT_EQ(result.stateChange.type, OS::ChangeType::REPLACEMENT);
   std::vector<Register> modRegs = {R0};
   EXPECT_EQ(result.stateChange.modifiedRegisters, modRegs);
   std::vector<RegisterValue> modRegVals = {{0ull, 8}};
@@ -106,590 +132,270 @@ TEST_F(AArch64ExceptionHandlerTest, testSyscall) {
   EXPECT_EQ(result.stateChange.memoryAddressValues, modMemVals);
 }
 
-// Test that `readStringThen()` operates as expected
-TEST_F(AArch64ExceptionHandlerTest, readStringThen) {
-  // Create new mock instruction and ExceptionHandler
-  std::shared_ptr<MockInstruction> uopPtr(new MockInstruction);
-  ExceptionHandler handler(uopPtr, core, memory, kernel);
+// Test that a syscall handled by SimOS is forwarded, waited on, and completed
+TEST_F(AArch64ExceptionHandlerTest, forwardedSyscall_write) {
+    const uint64_t insnAddr = 0x4;
+    std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
+  
+    // Setup register file for `write` syscall
+    // write(fd = 1, buf = 0x1000, count = 13)
+    archRegFileSet.set(R8, RegisterValue(64, 8));
+    archRegFileSet.set(R0, RegisterValue(1, 8));
+    archRegFileSet.set(R1, RegisterValue(0x1000, 8));
+    archRegFileSet.set(R2, RegisterValue(13, 8));
+  
+    // Register syscall
+    ExceptionHandler handler(core);
+    handler.registerException(insn);
 
-  // Initialise variables
-  size_t retVal = 0;
-  char* buffer;
-  buffer = (char*)malloc(256);
-  for (int i = 0; i < 256; i++) {
-    buffer[i] = 'q';
-  }
-  uint64_t addr = 1024;
-  int maxLen = kernel::Linux::LINUX_PATH_MAX;
+    setUpCoreMocks();
+  
+    // Handler should send syscall to OS
+    std::vector<OS::SyscallInfo> sent;
+    EXPECT_CALL(core, sendSyscall(testing::_)).Times(1)
+        .WillOnce([&sent](OS::SyscallInfo info) { sent.push_back(info); });
 
-  memory::MemoryAccessTarget target1 = {addr, 1};
-  memory::MemoryReadResult res1 = {target1, RegisterValue(0xAB, 1), 1};
-  span<memory::MemoryReadResult> res1Span =
-      span<memory::MemoryReadResult>(&res1, 1);
+    // Tick should return false as exception waits on OS
+    EXPECT_FALSE(handler.tick());
 
-  memory::MemoryAccessTarget target2 = {addr + 1, 1};
-  memory::MemoryReadResult res2 = {target2,
-                                   RegisterValue(static_cast<int>('\0'), 1), 1};
-  span<memory::MemoryReadResult> res2Span =
-      span<memory::MemoryReadResult>(&res2, 1);
+    // Check that the syscall was sent correctly
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].syscallId, 64);
+    EXPECT_EQ(sent[0].coreId, 3);
+    EXPECT_EQ(sent[0].threadId, 42);
+    EXPECT_EQ(sent[0].registerArguments[0], RegisterValue(1, 8));
+    EXPECT_EQ(sent[0].registerArguments[1], RegisterValue(0x1000, 8));
+    EXPECT_EQ(sent[0].registerArguments[2], RegisterValue(13, 8));
+    EXPECT_EQ(sent[0].ret, R0);
 
-  // On first call to readStringThen, expect return of false and retVal to still
-  // be 0, and buffer to be filled with `q`
-  memory::MemoryAccessTarget tar = {addr, 1};
-  EXPECT_CALL(memory, requestRead(tar, 0)).Times(1);
-  bool outcome =
-      handler.readStringThen(buffer, addr, maxLen, [&retVal](auto length) {
-        retVal = length;
-        return true;
-      });
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 0);
-  for (int i = 0; i < 256; i++) {
-    EXPECT_EQ(buffer[i], 'q');
-  }
+    // No result until response from OS
+    EXPECT_FALSE(handler.tick());
 
-  // ResumeHandling (called on tick()) should now be set to `readStringThen()`
-  // so call this for our second pass.
-  ON_CALL(memory, getCompletedReads())
-      .WillByDefault(Return(span<memory::MemoryReadResult>()));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  outcome = handler.tick();
-  // No memory reads completed yet so again expect to return false and no change
-  // to `retval` or buffer
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 0);
-  for (int i = 0; i < 256; i++) {
-    EXPECT_EQ(buffer[i], 'q');
-  }
+    // Send reply from OS (13 bytes written)
+    handler.processSyscallResult({false, false, 64, 3, {
+        OS::ChangeType::REPLACEMENT, {R0}, {RegisterValue(13, 8)}}});
+    EXPECT_TRUE(handler.tick());
 
-  // Call tick() again, but mimic a memory read completing
-  tar = {addr + 1, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(res1Span));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, requestRead(tar, 0)).Times(1);
-  outcome = handler.tick();
-  // Completed read but still not complete, so outcome should be false, retVal
-  // unchanged, but some data in the buffer
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 0);
-  for (int i = 0; i < 256; i++) {
-    if (i == 0) {
-      EXPECT_EQ(buffer[i], (char)0xAB);
-    } else {
-      EXPECT_EQ(buffer[i], 'q');
-    }
-  }
+    // Check result
+    const ExceptionResult& result = handler.getResult();
+    EXPECT_FALSE(result.fatal);
+    EXPECT_FALSE(result.idleAfterSyscall);
+    EXPECT_EQ(result.instructionAddress, insnAddr + 4);
+    EXPECT_EQ(result.stateChange.modifiedRegisters, std::vector<Register>{R0});
+    EXPECT_EQ(result.stateChange.modifiedRegisterValues, std::vector<RegisterValue>{RegisterValue(13, 8)});
 
-  // Call tick() for a final time, getting the final read result
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(res2Span));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  outcome = handler.tick();
-  // End of string '\0' found so expect `then()` to have been called, the
-  // outcome to be true, and the buffer again to have updated
-  EXPECT_TRUE(outcome);
-  EXPECT_EQ(retVal, 1);
-  for (int i = 0; i < 256; i++) {
-    if (i == 0) {
-      EXPECT_EQ(buffer[i], (char)0xAB);
-    } else if (i == 1) {
-      EXPECT_EQ(buffer[i], '\0');
-    } else {
-      EXPECT_EQ(buffer[i], 'q');
-    }
-  }
 }
 
-// Test that in `readStringThen()` if max length is 0, then is called straight
-// away
-TEST_F(AArch64ExceptionHandlerTest, readStringThen_maxLen0) {
-  // Create new mock instruction and ExceptionHandler
-  std::shared_ptr<MockInstruction> uopPtr(new MockInstruction);
-  ExceptionHandler handler(uopPtr, core, memory, kernel);
-  size_t retVal = 100;
-  char* buffer;
-  buffer = (char*)malloc(256);
-  for (int i = 0; i < 256; i++) {
-    buffer[i] = 'q';
-  }
-  uint64_t addr = 1024;
-  int maxLen = 0;
+// Test that a forwarded syscall whose result asks for the core to go idle
+// (e.g. sched_yield) passes that request through in the exception result
+TEST_F(AArch64ExceptionHandlerTest, forwardedSyscall_idleAfterSyscall) {
+  const uint64_t insnAddr = 0x4;
+  std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
 
-  bool outcome =
-      handler.readStringThen(buffer, addr, maxLen, [&retVal](auto length) {
-        retVal = length;
-        return true;
-      });
-  EXPECT_TRUE(outcome);
-  EXPECT_EQ(retVal, -1);
-  for (int i = 0; i < 256; i++) {
-    EXPECT_EQ(buffer[i], 'q');
-  }
+  // sched_yield()
+  archRegFileSet.set(R8, RegisterValue(124, 8));
+  setUpCoreMocks();
+
+  std::vector<OS::SyscallInfo> sent;
+  EXPECT_CALL(core, sendSyscall(_))
+      .WillOnce([&sent](OS::SyscallInfo info) { sent.push_back(info); });
+
+  ExceptionHandler handler(core);
+  handler.registerException(insn);
+
+  // Forwarded to SimOS, waiting on the result
+  EXPECT_FALSE(handler.tick());
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].syscallId, 124u);
+
+  // SimOS replies that the core should go idle once the syscall completes
+  handler.processSyscallResult(
+      {false, true, 124, coreId,
+       {OS::ChangeType::REPLACEMENT, {R0}, {RegisterValue(0, 8)}}});
+  EXPECT_TRUE(handler.tick());
+
+  const ExceptionResult& result = handler.getResult();
+  EXPECT_FALSE(result.fatal);
+  EXPECT_TRUE(result.idleAfterSyscall);
+  EXPECT_EQ(result.instructionAddress, insnAddr + 4);
+  EXPECT_EQ(result.stateChange.modifiedRegisters, std::vector<Register>{R0});
+  EXPECT_EQ(result.stateChange.modifiedRegisterValues,
+            std::vector<RegisterValue>{RegisterValue(0, 8)});
 }
 
-// Test that in `readStringThen()` if max length has been met, then() is called
-// and no more string is fetched
-TEST_F(AArch64ExceptionHandlerTest, readStringThen_maxLenReached) {
-  // Create new mock instruction and ExceptionHandler
-  std::shared_ptr<MockInstruction> uopPtr(new MockInstruction);
-  ExceptionHandler handler(uopPtr, core, memory, kernel);
+// Test that a fatal result for futex with an unsupported operation is fatal and
+// reports the unsupported arguments
+TEST_F(AArch64ExceptionHandlerTest, forwardedSyscall_fatalUnsupportedFutexOp) {
+  const uint64_t insnAddr = 0x4;
+  std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
 
-  // Initialise variables
-  size_t retVal = 100;
-  char* buffer;
-  buffer = (char*)malloc(256);
-  for (int i = 0; i < 256; i++) {
-    buffer[i] = 'q';
-  }
-  uint64_t addr = 1024;
-  int maxLen = 1;
+  // futex(uaddr = 0x2000, op = 0 /* FUTEX_WAIT */)
+  // Only op 129 (FUTEX_WAKE_PRIVATE) is supported
+  archRegFileSet.set(R8, RegisterValue(98, 8));
+  archRegFileSet.set(R0, RegisterValue(0x2000, 8));
+  archRegFileSet.set(R1, RegisterValue(0, 8));
+  setUpCoreMocks();
 
-  memory::MemoryAccessTarget target1 = {addr, 1};
-  memory::MemoryReadResult res1 = {target1, RegisterValue(0xAB, 1), 1};
-  span<memory::MemoryReadResult> res1Span =
-      span<memory::MemoryReadResult>(&res1, 1);
+  EXPECT_CALL(core, sendSyscall(_)).Times(1);
 
-  // On first call to readStringThen, expect return of false and retVal to still
-  // be 0, and buffer to be filled with `q`
-  memory::MemoryAccessTarget tar = {addr, 1};
-  EXPECT_CALL(memory, requestRead(tar, 0)).Times(1);
-  bool outcome =
-      handler.readStringThen(buffer, addr, maxLen, [&retVal](auto length) {
-        retVal = length;
-        return true;
-      });
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 100);
-  for (int i = 0; i < 256; i++) {
-    EXPECT_EQ(buffer[i], 'q');
-  }
+  ExceptionHandler handler(core);
+  handler.registerException(insn);
+  EXPECT_FALSE(handler.tick());
 
-  // ResumeHandling (called on tick()) should now be set to `readStringThen()`
-  // so call this for our second pass.
-  ON_CALL(memory, getCompletedReads())
-      .WillByDefault(Return(span<memory::MemoryReadResult>()));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  outcome = handler.tick();
-  // No memory reads completed yet so again expect to return false and no change
-  // to `retval` or buffer
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 100);
-  for (int i = 0; i < 256; i++) {
-    EXPECT_EQ(buffer[i], 'q');
-  }
+  // SimOS reports the syscall as fatal
+  handler.processSyscallResult({true, false, 98, coreId, {}});
 
-  // Call tick() again, but mimic a memory read completing
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(res1Span));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  outcome = handler.tick();
-  // Completed read and maxLength reached. Expect then() to have been called,
-  // the outcome to be true, and the buffer to have updated. RetVal should be
-  // maxLength
-  EXPECT_TRUE(outcome);
-  EXPECT_EQ(retVal, 1);
-  for (int i = 0; i < 256; i++) {
-    if (i == 0) {
-      EXPECT_EQ(buffer[i], (char)0xAB);
-    } else {
-      EXPECT_EQ(buffer[i], 'q');
-    }
-  }
+  testing::internal::CaptureStdout();
+  EXPECT_TRUE(handler.tick());
+  std::string out = testing::internal::GetCapturedStdout();
+
+  EXPECT_TRUE(handler.getResult().fatal);
+  EXPECT_THAT(out, HasSubstr("Unsupported arguments for syscall: 98"));
 }
 
-// Test that `readBufferThen()` operates as expected
-TEST_F(AArch64ExceptionHandlerTest, readBufferThen) {
-  // Create new mock instruction and ExceptionHandler
-  std::shared_ptr<MockInstruction> uopPtr(new MockInstruction);
-  uopPtr->setSequenceId(5);
-  ExceptionHandler handler(uopPtr, core, memory, kernel);
+// Test that a fatal futex result with the supported operation is still fatal,
+// but isn't reported as having unsupported arguments
+TEST_F(AArch64ExceptionHandlerTest, forwardedSyscall_fatalSupportedFutexOp) {
+  const uint64_t insnAddr = 0x4;
+  std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
 
-  // Initialise needed values for function
-  uint64_t retVal = 0;
-  uint64_t ptr = 0;
-  uint64_t length = 192;
+  // futex(uaddr = 0x2000, op = 129 /* FUTEX_WAKE_PRIVATE */)
+  archRegFileSet.set(R8, RegisterValue(98, 8));
+  archRegFileSet.set(R0, RegisterValue(0x2000, 8));
+  archRegFileSet.set(R1, RegisterValue(129, 8));
+  setUpCoreMocks();
 
-  // Initialise data to "read" from MockMemory
-  std::vector<char> dataVec(length, 'q');
-  std::vector<char> dataVec2(length, 'q');
-  // Initialise the two required targets (128-bytes per read request in
-  // readBufferThen())
-  memory::MemoryAccessTarget tar1 = {ptr, 128};
-  memory::MemoryAccessTarget tar2 = {ptr + 128,
-                                     static_cast<uint16_t>(length - 128)};
-  // Initialise "responses" from the MockMemory
-  memory::MemoryReadResult res1 = {
-      tar1, RegisterValue(dataVec.data() + ptr, 128), uopPtr->getSequenceId()};
-  memory::MemoryReadResult res2 = {
-      tar2, RegisterValue(dataVec.data() + ptr + 128, length - 128),
-      uopPtr->getSequenceId()};
+  EXPECT_CALL(core, sendSyscall(_)).Times(1);
 
-  // Confirm that internal dataBuffer_ is empty
-  EXPECT_EQ(handler.dataBuffer_.size(), 0);
+  ExceptionHandler handler(core);
+  handler.registerException(insn);
+  EXPECT_FALSE(handler.tick());
 
-  // Initial call to readBufferThen - expect resumeHandling to be updated to
-  // readBufferThen and a memory read request to have occurred
-  EXPECT_CALL(memory, requestRead(tar1, uopPtr->getSequenceId())).Times(1);
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  bool outcome = handler.readBufferThen(ptr, length, [&retVal]() {
-    retVal = 10;
-    return true;
-  });
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 0);
-  EXPECT_EQ(handler.dataBuffer_.size(), 0);
+  handler.processSyscallResult({true, false, 98, coreId, {}});
 
-  // Can now call tick() - on call, emulate no reads completed
-  ON_CALL(memory, getCompletedReads())
-      .WillByDefault(Return(span<memory::MemoryReadResult>()));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  outcome = handler.tick();
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 0);
-  EXPECT_EQ(handler.dataBuffer_.size(), 0);
+  testing::internal::CaptureStdout();
+  EXPECT_TRUE(handler.tick());
+  std::string out = testing::internal::GetCapturedStdout();
 
-  // Call tick() again, simulating completed read + new read requested as still
-  // data to fetch
-  ON_CALL(memory, getCompletedReads())
-      .WillByDefault(Return(span<memory::MemoryReadResult>(&res1, 1)));
-  // Make sure clearCompletedReads() alters functionality of getCompletedReads()
-  ON_CALL(memory, clearCompletedReads())
-      .WillByDefault(::testing::InvokeWithoutArgs([&]() {
-        ON_CALL(memory, getCompletedReads())
-            .WillByDefault(Return(span<memory::MemoryReadResult>()));
-      }));
-  EXPECT_CALL(memory, getCompletedReads()).Times(2);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(1);
-  EXPECT_CALL(memory, requestRead(tar2, uopPtr->getSequenceId())).Times(1);
-  outcome = handler.tick();
-  EXPECT_FALSE(outcome);
-  EXPECT_EQ(retVal, 0);
-  EXPECT_EQ(handler.dataBuffer_.size(), 128);
-  for (size_t i = 0; i < handler.dataBuffer_.size(); i++) {
-    EXPECT_EQ(handler.dataBuffer_[i], 'q');
-  }
-
-  // One final call to tick() to get last bits of data from memory and call
-  // then()
-  ON_CALL(memory, getCompletedReads())
-      .WillByDefault(Return(span<memory::MemoryReadResult>(&res2, 1)));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(1);
-  outcome = handler.tick();
-  EXPECT_TRUE(outcome);
-  EXPECT_EQ(retVal, 10);
-  EXPECT_EQ(handler.dataBuffer_.size(), length);
-  for (uint64_t i = 0; i < length; i++) {
-    EXPECT_EQ(handler.dataBuffer_[i], static_cast<unsigned char>('q'));
-  }
+  EXPECT_TRUE(handler.getResult().fatal);
+  EXPECT_THAT(out, Not(HasSubstr("Unsupported arguments")));
 }
 
-// Test that `readBufferThen()` calls then if length is 0
-TEST_F(AArch64ExceptionHandlerTest, readBufferThen_length0) {
-  // Create new mock instruction and ExceptionHandler
-  std::shared_ptr<MockInstruction> uopPtr(new MockInstruction);
-  ExceptionHandler handler(uopPtr, core, memory, kernel);
+// Test that mbind is forwarded to SimOS (it was previously missing from the
+// forwarded syscall list), and that all six argument registers are passed on
+TEST_F(AArch64ExceptionHandlerTest, forwardedSyscall_mbindAllArguments) {
+  const uint64_t insnAddr = 0x4;
+  std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
 
-  const size_t expectedVal = 10;
-  uint64_t retVal = 0;
-  uint64_t ptr = 0;
-  uint64_t length = 0;
+  // mbind(addr, len, mode, nodemask, maxnode, flags)
+  archRegFileSet.set(R8, RegisterValue(235, 8));
+  archRegFileSet.set(R0, RegisterValue(0x10000, 8));
+  archRegFileSet.set(R1, RegisterValue(0x4000, 8));
+  archRegFileSet.set(R2, RegisterValue(1, 8));
+  archRegFileSet.set(R3, RegisterValue(0x3000, 8));
+  archRegFileSet.set(R4, RegisterValue(64, 8));
+  archRegFileSet.set(R5, RegisterValue(2, 8));
+  setUpCoreMocks();
 
-  bool outcome = handler.readBufferThen(ptr, length, [&retVal]() {
-    retVal = 10;
-    return true;
-  });
-  EXPECT_TRUE(outcome);
-  EXPECT_EQ(retVal, expectedVal);
+  std::vector<OS::SyscallInfo> sent;
+  EXPECT_CALL(core, sendSyscall(_))
+      .WillOnce([&sent](OS::SyscallInfo info) { sent.push_back(info); });
+
+  ExceptionHandler handler(core);
+  handler.registerException(insn);
+  EXPECT_FALSE(handler.tick());
+
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].syscallId, 235u);
+  EXPECT_EQ(sent[0].coreId, coreId);
+  EXPECT_EQ(sent[0].threadId, tid);
+  EXPECT_EQ(sent[0].registerArguments[0], RegisterValue(0x10000, 8));
+  EXPECT_EQ(sent[0].registerArguments[1], RegisterValue(0x4000, 8));
+  EXPECT_EQ(sent[0].registerArguments[2], RegisterValue(1, 8));
+  EXPECT_EQ(sent[0].registerArguments[3], RegisterValue(0x3000, 8));
+  EXPECT_EQ(sent[0].registerArguments[4], RegisterValue(64, 8));
+  EXPECT_EQ(sent[0].registerArguments[5], RegisterValue(2, 8));
+  EXPECT_EQ(sent[0].ret, R0);
+
+  // Complete the syscall
+  handler.processSyscallResult(
+      {false, false, 235, coreId,
+       {OS::ChangeType::REPLACEMENT, {R0}, {RegisterValue(0, 8)}}});
+  EXPECT_TRUE(handler.tick());
+  EXPECT_FALSE(handler.getResult().fatal);
+  EXPECT_EQ(handler.getResult().instructionAddress, insnAddr + 4);
 }
 
-// Test that all AArch64 exception types print as expected
+// Test that an unrecognised syscall is not forwarded to SimOS, and is fatal
+TEST_F(AArch64ExceptionHandlerTest, unrecognisedSyscall) {
+  const uint64_t insnAddr = 0x4;
+  std::shared_ptr<Instruction> insn = createExceptionInsn(insnAddr);
+
+  // Syscall number with no handling in SimEng
+  archRegFileSet.set(R8, RegisterValue(999, 8));
+  setUpCoreMocks();
+
+  EXPECT_CALL(core, sendSyscall(_)).Times(0);
+
+  ExceptionHandler handler(core);
+  handler.registerException(insn);
+
+  testing::internal::CaptureStdout();
+  EXPECT_TRUE(handler.tick());
+  std::string out = testing::internal::GetCapturedStdout();
+
+  EXPECT_TRUE(handler.getResult().fatal);
+  EXPECT_THAT(out, HasSubstr("Unrecognised syscall: 999"));
+}
+
+// Test that all AArch64 exception types which aren't handled are fatal, and
+// print as expected
 TEST_F(AArch64ExceptionHandlerTest, printException) {
-  ON_CALL(core, getArchitecturalRegisterFileSet())
-      .WillByDefault(ReturnRef(archRegFileSet));
-  uint64_t insnAddr = 0x4;
-  MacroOp uops;
+  setUpCoreMocks();
+  // x8 = 0 is not a recognised syscall, so a SupervisorCall is also fatal
+  archRegFileSet.set(R8, RegisterValue(0, 8));
 
-  // Create instruction for EncodingUnallocated
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  InstructionException exception = InstructionException::EncodingUnallocated;
-  std::shared_ptr<Instruction> insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_0(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  std::stringstream buffer;
-  std::streambuf* sbuf = std::cout.rdbuf();  // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());           // Redirect cout to buffer
-  handler_0.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered unallocated "
-                        "instruction encoding exception"));
-  buffer.str(std::string());
-  uops.clear();
+  // The StreamingModeUpdate, ZAregisterStatusUpdate and SMZAUpdate cases are
+  // only fatal here because the hijacked instruction isn't an MSR to SVCR.
+  // Their successful handling is tested in /test/regression/aarch64/Exception.cc
+  const std::vector<std::pair<InstructionException, std::string>> cases = {
+      {InstructionException::None, "unknown (id: 0)"},
+      {InstructionException::EncodingUnallocated, "illegal instruction"},
+      {InstructionException::ExecutionNotYetImplemented,
+       "execution not-yet-implemented"},
+      {InstructionException::MisalignedPC, "misaligned program counter"},
+      {InstructionException::DataAbort, "data abort"},
+      {InstructionException::SupervisorCall, "supervisor call"},
+      {InstructionException::HypervisorCall, "hypervisor call"},
+      {InstructionException::SecureMonitorCall, "secure monitor call"},
+      {InstructionException::NoAvailablePort, "unsupported execution port"},
+      {InstructionException::UnmappedSysReg, "unmapped system register"},
+      {InstructionException::StreamingModeUpdate, "streaming mode update"},
+      {InstructionException::ZAregisterStatusUpdate,
+       "ZA register status update"},
+      {InstructionException::SMZAUpdate,
+       "streaming mode & ZA register status update"},
+      {InstructionException::ZAdisabled,
+       "ZA register access attempt when disabled"},
+      {InstructionException::SMdisabled,
+       "SME execution attempt when streaming mode disabled"}};
 
-  // Create instruction for ExecutionNotYetImplemented
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::ExecutionNotYetImplemented;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_1(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_1.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered execution "
-                        "not-yet-implemented exception"));
-  buffer.str(std::string());
-  uops.clear();
+  // The AArch64 handler includes the thread ID in its output prefix
+  const std::string prefix =
+      "[SimEng:ExceptionHandler:" + std::to_string(tid) + "] Encountered ";
 
-  // Create instruction for MisalignedPC
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::MisalignedPC;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_3(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_3.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered misaligned "
-                        "program counter exception"));
-  buffer.str(std::string());
-  uops.clear();
+  ExceptionHandler handler(core);
+  for (const auto& [exception, description] : cases) {
+    SCOPED_TRACE(description);
+    handler.registerException(createExceptionInsn(0x4, exception));
 
-  // Create instruction for DataAbort
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::DataAbort;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_4(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_4.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(
-      buffer.str(),
-      HasSubstr("[SimEng:ExceptionHandler] Encountered data abort exception"));
-  buffer.str(std::string());
-  uops.clear();
+    testing::internal::CaptureStdout();
+    EXPECT_TRUE(handler.tick());
+    std::string out = testing::internal::GetCapturedStdout();
 
-  // Create instruction for SupervisorCall
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::SupervisorCall;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_5(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_5.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(
-      buffer.str(),
-      HasSubstr(
-          "[SimEng:ExceptionHandler] Encountered supervisor call exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for HypervisorCall
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::HypervisorCall;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_6(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_6.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(
-      buffer.str(),
-      HasSubstr(
-          "[SimEng:ExceptionHandler] Encountered hypervisor call exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for SecureMonitorCall
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::SecureMonitorCall;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_7(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_7.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(), HasSubstr("[SimEng:ExceptionHandler] Encountered "
-                                      "secure monitor call exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for NoAvailablePort
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::NoAvailablePort;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_8(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_8.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(), HasSubstr("[SimEng:ExceptionHandler] Encountered "
-                                      "unsupported execution port exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for UnmappedSysReg
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::UnmappedSysReg;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_9(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_9.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(), HasSubstr("[SimEng:ExceptionHandler] Encountered "
-                                      "unmapped system register exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for StreamingModeUpdate
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::StreamingModeUpdate;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_10(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_10.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(), HasSubstr("[SimEng:ExceptionHandler] Encountered "
-                                      "streaming mode update exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for ZAregisterStatusUpdate
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::ZAregisterStatusUpdate;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_11(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_11.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(), HasSubstr("[SimEng:ExceptionHandler] Encountered "
-                                      "ZA register status update exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for SMZAUpdate
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::SMZAUpdate;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_12(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_12.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered streaming mode "
-                        "& ZA register status update exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for ZAdisabled
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::ZAdisabled;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_13(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_13.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered ZA register "
-                        "access attempt when disabled exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for SMdisabled
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::SMdisabled;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_14(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_14.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered SME execution "
-                        "attempt when streaming mode disabled exception"));
-  buffer.str(std::string());
-  uops.clear();
-
-  // Create instruction for default case
-  arch.predecode(validInstrBytes.data(), validInstrBytes.size(), insnAddr,
-                 uops);
-  exception = InstructionException::None;
-  insn = std::make_shared<Instruction>(
-      arch, static_cast<Instruction*>(uops[0].get())->getMetadata(), exception);
-  // Create ExceptionHandler
-  ExceptionHandler handler_15(insn, core, memory, kernel);
-  // Capture std::cout and tick exceptionHandler
-  sbuf = std::cout.rdbuf();         // Save cout's buffer
-  std::cout.rdbuf(buffer.rdbuf());  // Redirect cout to buffer
-  handler_15.printException(*static_cast<Instruction*>(insn.get()));
-  std::cout.rdbuf(sbuf);  // Restore cout
-  EXPECT_THAT(buffer.str(),
-              HasSubstr("[SimEng:ExceptionHandler] Encountered unknown (id: "
-                        "0) exception"));
-  buffer.str(std::string());
-  uops.clear();
+    EXPECT_TRUE(handler.getResult().fatal);
+    EXPECT_THAT(out, HasSubstr(prefix + description + " exception"));
+  }
 }
 
 }  // namespace aarch64

@@ -2,6 +2,7 @@
 
 #include "gmock/gmock.h"
 #include "simeng/Instruction.hh"
+#include "simeng/arch/aarch64/Instruction.hh"
 
 namespace simeng {
 
@@ -22,11 +23,10 @@ class MockInstruction : public Instruction {
   MOCK_METHOD2(supplyData, void(uint64_t address, const RegisterValue& data));
   MOCK_CONST_METHOD0(getGeneratedAddresses,
                      span<const memory::MemoryAccessTarget>());
-  MOCK_CONST_METHOD0(hasAllData, bool());
+  MOCK_METHOD1(setMemoryAddresses,
+      void(const std::vector<memory::MemoryAccessTarget>& addresses));
   MOCK_CONST_METHOD0(getData, span<const RegisterValue>());
 
-  MOCK_CONST_METHOD0(checkEarlyBranchMisprediction,
-                     std::tuple<bool, uint64_t>());
   MOCK_CONST_METHOD0(getBranchType, BranchType());
   MOCK_CONST_METHOD0(getKnownOffset, int64_t());
 
@@ -34,13 +34,30 @@ class MockInstruction : public Instruction {
   MOCK_CONST_METHOD0(isStoreData, bool());
   MOCK_CONST_METHOD0(isLoad, bool());
   MOCK_CONST_METHOD0(isBranch, bool());
+  MOCK_CONST_METHOD0(isAtomic, bool());
+  MOCK_CONST_METHOD0(isAcquire, bool());
+  MOCK_CONST_METHOD0(isRelease, bool());
+  MOCK_CONST_METHOD0(isLoadReserved, bool());
+  MOCK_CONST_METHOD0(isStoreCond, bool());
+  MOCK_CONST_METHOD0(isPrefetch, bool());
   MOCK_CONST_METHOD0(getGroup, uint16_t());
-
-  MOCK_CONST_METHOD0(getLSQLatency, uint16_t());
 
   MOCK_METHOD0(getSupportedPorts, const std::vector<uint16_t>&());
 
   MOCK_METHOD1(setExecutionInfo, void(const ExecutionInfo& info));
+
+  MOCK_METHOD1(updateCondStoreResult, void(const bool success));
+
+  void delegateExecute() {
+    ON_CALL(*this, execute).WillByDefault([this]() { executed_ = true; });
+  }
+
+  void delegateSupplyData() {
+    ON_CALL(*this, supplyData)
+        .WillByDefault([this](uint64_t address, const RegisterValue& data) {
+          dataPending_--;
+        });
+  }
 
   void setBranchResults(bool wasTaken, uint64_t targetAddress) {
     branchTaken_ = wasTaken;
@@ -53,7 +70,7 @@ class MockInstruction : public Instruction {
     exceptionEncountered_ = exceptionEncountered;
   }
 
-  void setDataPending(uint8_t value) { dataPending_ = value; }
+  void setDataPending(uint16_t value) { dataPending_ = value; }
 
   void setLatency(uint16_t cycles) { latency_ = cycles; }
 

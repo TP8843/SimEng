@@ -30,9 +30,7 @@ class PipelineFetchUnitTest
  public:
   PipelineFetchUnitTest()
       : output(1, {}),
-        linux(config::SimInfo::getConfig()["CPU-Info"]["Special-File-Dir-Path"]
-                  .as<std::string>()),
-        isa(linux),
+        isa(),
         fetchBuffer({{0, 16}, 0, 0}),
         completedReads(&fetchBuffer, 1),
         fetchUnit(output, memory, 1024, 0, blockSize, isa, predictor),
@@ -51,7 +49,6 @@ class PipelineFetchUnitTest
 
   PipelineBuffer<MacroOp> output;
   MockMemoryInterface memory;
-  kernel::Linux linux;
   MockArchitecture isa;
   MockBranchPredictor predictor;
 
@@ -121,7 +118,7 @@ TEST_P(PipelineFetchUnitTest, FetchUnaligned) {
 
   // Expect a block starting at address 16 to be requested when we fetch again
   EXPECT_CALL(memory,
-              requestRead(Field(&memory::MemoryAccessTarget::address, 16), _))
+              requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
       .Times(1);
   fetchUnit.requestFromPC();
 
@@ -497,7 +494,7 @@ TEST_P(PipelineFetchUnitTest, minSizeInstructionAtEndOfBuffer) {
   // Expect a block starting at address 16 to be requested when we fetch again
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(memory,
-              requestRead(Field(&memory::MemoryAccessTarget::address, 16), _))
+              requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
       .Times(1);
   fetchUnit.requestFromPC();
 
@@ -566,7 +563,7 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesAtEndOfBuffer) {
     // as bufferedBytes < maxInstructionSize
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
     EXPECT_CALL(memory,
-                requestRead(Field(&memory::MemoryAccessTarget::address, 16), _))
+                requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
         .Times(1);
     fetchUnit.requestFromPC();
 
@@ -633,7 +630,7 @@ TEST_P(PipelineFetchUnitTest, validMinSizeReadsDontComplete) {
     // as bufferedBytes < maxInstructionSize
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
     EXPECT_CALL(memory,
-                requestRead(Field(&memory::MemoryAccessTarget::address, 16), _))
+                requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
         .Times(1);
     fetchUnit.requestFromPC();
 
@@ -709,7 +706,7 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesreadsDontComplete) {
     // as bufferedBytes < maxInstructionSize
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
     EXPECT_CALL(memory,
-                requestRead(Field(&memory::MemoryAccessTarget::address, 16), _))
+                requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
         .Times(1);
     fetchUnit.requestFromPC();
 
