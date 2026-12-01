@@ -55,7 +55,10 @@ bool ExceptionHandler::handleException() {
 
     simeng::OS::ProcessStateChange stateChange = {};
     switch (syscallId) {
+      case 17:     // getcwd
       case 29:     // ioctl
+      case 32:     // flock
+      case 43:     // statfs
       case 46:     // ftruncate
       case 48:     // faccessat
       case 56:     // openat
@@ -66,6 +69,7 @@ bool ExceptionHandler::handleException() {
       case 64:     // write
       case 65:     // readv
       case 66:     // writev
+      case 67:     // pread64
       case 78:     // readlinkat
       case 79:     // newfstatat AKA fstatat
       case 80:     // fstat
@@ -77,7 +81,10 @@ bool ExceptionHandler::handleException() {
       case 113:    // clock_gettime
       case 122:    // sched_setaffinity
       case 123:    // sched_getaffinity
+      case 124:    // sched_yield
+      case 129:    // kill
       case 131:    // tgkill
+      case 132:    // sigaltstack
       case 134:    // rt_sigaction
       case 135:    // rt_sigprocmask
       case 165:    // getrusage
@@ -240,8 +247,8 @@ bool ExceptionHandler::concludeSyscall() {
         int op = registerFileSet.get(R1).get<int>();
         if (op != 129) {
           printException();
-          std::cout << "\n[SimEng:ExceptionHandler] Unsupported arguments for "
-                       "syscall: "
+          std::cout << "[SimEng:SyscallHandler:" << core_.getCurrentTID()
+                    << "] Unsupported arguments for syscall: "
                     << syscallResult_.syscallId << std::endl;
         }
         break;
@@ -282,7 +289,8 @@ const ExceptionResult& ExceptionHandler::getResult() const { return result_; }
 void ExceptionHandler::printException() const {
   auto exception = instruction_->getException();
   std::cout << std::endl;
-  std::cout << "[SimEng:ExceptionHandler] Encountered ";
+  std::cout << "[SimEng:ExceptionHandler:" << core_.getCurrentTID()
+            << "] Encountered ";
   switch (exception) {
     case InstructionException::EncodingUnallocated:
       std::cout << "unallocated instruction encoding";
