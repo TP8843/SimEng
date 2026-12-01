@@ -416,7 +416,7 @@ void ModelConfig::setExpectations(bool isDefault) {
       1, UINT64_MAX);
 
   expectations_["Process-Image"].addChild(
-      ExpectationNode::createExpectation<uint64_t>(200000, "Mmap-Size"));
+      ExpectationNode::createExpectation<uint64_t>(200000, "Mmap-Size", true));
   expectations_["Process-Image"]["Mmap-Size"].setValueBounds<uint64_t>(
       1, UINT64_MAX);
 
@@ -1011,6 +1011,13 @@ void ModelConfig::recursiveValidate(ExpectationNode expectation,
       if (!result.valid)
         invalid_ << "\t- "
                  << hierarchyString + nodeKey + " " + result.message + "\n";
+      // If the missing config option is a section (it has child expectations),
+      // descend into it so that its optional children are given their default
+      // values and any required children are reported as missing
+      if (!child.isSequence() && child.getChildren().size()) {
+        rymlChild |= ryml::MAP;
+        recursiveValidate(child, rymlChild, hierarchyString + nodeKey + ":");
+      }
     }
   }
 }
