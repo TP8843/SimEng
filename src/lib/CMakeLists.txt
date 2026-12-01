@@ -20,8 +20,10 @@ set(SIMENG_SOURCES
     branchpredictors/TAGEPredictor.cc
     config/ModelConfig.cc
     config/SimInfo.cc
-    memory/FixedLatencyMemoryInterface.cc
-    memory/FlatMemoryInterface.cc
+    memory/FixedLatencyMemory.cc
+    memory/MemPacket.cc
+    memory/MMU.cc
+    memory/SimpleMem.cc
     models/emulation/Core.cc
     models/inorder/Core.cc
     models/outoforder/Core.cc
@@ -38,6 +40,14 @@ set(SIMENG_SOURCES
     pipeline/RenameUnit.cc
     pipeline/ReorderBuffer.cc
     pipeline/WritebackUnit.cc
+    OS/FileDesc.cc
+    OS/MemRegion.cc
+    OS/PageFrameAllocator.cc
+    OS/PageTable.cc
+    OS/Process.cc
+    OS/SimOS.cc
+    OS/SyscallHandler.cc
+    OS/Vma.cc
     ArchitecturalRegisterFileSet.cc
     CMakeLists.txt
     CoreInstance.cc
