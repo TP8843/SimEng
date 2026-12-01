@@ -147,18 +147,20 @@ std::shared_ptr<Elf_Binary> Elf::parseElfBinary(std::string fpath) {
   char elfMagic[4] = {0x7f, 'E', 'L', 'F'};
   auto ehdr = parseElfEhdr(file);
 
-  auto itr = supported_archs.find(ehdr.e_machine);
-  if (itr == supported_archs.end()) {
-    std::cerr << "[SimEng:Elf] Architecture of Elf file at path: " << fpath
-              << " not supported." << std::endl;
-  }
-
   if (std::memcmp(elfMagic, ehdr.e_ident.data(), sizeof(elfMagic))) {
     std::cerr << "[SimEng:Elf] Elf magic does not match" << std::endl;
     std::exit(1);
   }
+
+  auto itr = supported_archs.find(ehdr.e_machine);
+  if (itr == supported_archs.end()) {
+    std::cerr << "[SimEng:Elf] Architecture of Elf file at path: " << fpath
+              << " not supported." << std::endl;
+    std::exit(1);
+  }
+
   if (ehdr.e_ident[EI_CLASS] != static_cast<char>(ElfBitFormat::Format64)) {
-    std::cerr << "[SimEng:Elf] Unsupported architecture detected in Elf"
+    std::cerr << "[SimEng:Elf] Only 64-bit ELF files are supported"
               << std::endl;
     std::exit(1);
   }
