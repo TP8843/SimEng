@@ -275,11 +275,11 @@ void SimOS::updateCoreDesc(cpuContext ctx, uint16_t coreId, CoreStatus status,
   if (status == CoreStatus::idle || status == CoreStatus::halted) {
     // std::cout << "[SimEng:SimOS] DeSchedule TID " << ctx.TID << " from "
     //           << coreId << std::endl;
-    recieveCoreInfo({coreId, status, ctx, ticks}, false);
+    receiveCoreInfo({coreId, status, ctx, ticks}, false);
   }
 }
 
-void SimOS::recieveInterruptResponse(bool success, uint16_t coreId) {
+void SimOS::receiveInterruptResponse(bool success, uint16_t coreId) {
   CoreDesc& desc = coreDescs_[coreId - 1];
   desc.pendingResponseFromCore = false;
 
@@ -411,8 +411,8 @@ void SimOS::resumeClone(CoreInfo cinfo) {
   return;
 }
 
-void SimOS::recieveCoreInfo(CoreInfo cinfo, bool forClone) {
-  // std::cout << "[SimEng:SimOS] recieveCoreInfo call from " << cinfo.coreId
+void SimOS::receiveCoreInfo(CoreInfo cinfo, bool forClone) {
+  // std::cout << "[SimEng:SimOS] receiveCoreInfo call from " << cinfo.coreId
   //           << std::endl;
   if (forClone) {
     // std::cout << "[SimEng:SimOS]\tclone" << std::endl;
@@ -444,7 +444,7 @@ void SimOS::recieveCoreInfo(CoreInfo cinfo, bool forClone) {
       if (currProc->status_ == procStatus::executing) {
         currProc->status_ = procStatus::waiting;
         // std::cout << "[SimEng:SimOS] Adding " << currProc->getTID()
-        //           << " to waitingProcs_ via recieveCoreInfo" << std::endl;
+        //           << " to waitingProcs_ via receiveCoreInfo" << std::endl;
         waitingProcs_.push_front(currProc);
       }
     }
@@ -725,7 +725,7 @@ uint64_t SimOS::getSystemTimer() const {
   // voltage and frequency scaling).
   return ticks_ /
          ((config::SimInfo::getValue<float>(
-               config::SimInfo::getConfig()["Core"]["Clock-Frequency"]) *
+               config::SimInfo::getConfig()["Core"]["Clock-Frequency-GHz"]) *
            1e9) /
           1e9);
 }
@@ -738,8 +738,7 @@ void SimOS::receiveSyscall(SyscallInfo syscallInfo) const {
 
 void SimOS::informWriteResponse(
     std::unique_ptr<simeng::memory::MemPacket> packet) {
-  auto it = processImageAddrs_.begin();
-  for (it; it < processImageAddrs_.end(); it++) {
+  for (auto it = processImageAddrs_.begin(); it < processImageAddrs_.end(); it++) {
     // Remove record of memory packet if found
     if (*it == packet->vaddr_) it = processImageAddrs_.erase(it);
   }

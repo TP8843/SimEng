@@ -10,8 +10,8 @@
 #include "simeng/memory/FixedLatencyMemoryInterface.hh"
 #include "simeng/memory/FlatMemoryInterface.hh"
 #include "simeng/models/emulation/Core.hh"
-#include "simeng/models/inorder/Core.hh"
-#include "simeng/models/outoforder/Core.hh"
+// #include "simeng/models/inorder/Core.hh"
+// #include "simeng/models/outoforder/Core.hh"
 
 RegressionTest::~RegressionTest() { delete[] code_; }
 

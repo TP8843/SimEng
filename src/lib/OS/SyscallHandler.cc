@@ -1031,16 +1031,19 @@ void SyscallHandler::handleSyscall() {
       uint64_t bufPtr = currentInfo_.registerArguments[0].get<uint64_t>();
       size_t buflen = currentInfo_.registerArguments[1].get<size_t>();
 
-      char buf[buflen];
+      std::vector<char> buf(buflen);
       for (size_t i = 0; i < buflen; i++) {
-        buf[i] = (uint8_t)rand();
+        buf[i] = static_cast<uint8_t>(rand());
       }
 
       stateChange = {
           ChangeType::REPLACEMENT, {currentInfo_.ret}, {(uint64_t)buflen}};
 
-      stateChange.memoryAddresses.push_back({bufPtr, (uint8_t)buflen});
-      stateChange.memoryAddressValues.push_back(RegisterValue(buf, buflen));
+      // Slice the buffer into <= 256-byte chunks for writing
+      for (size_t i = 0; i < buflen; i += 256) {
+          uint16_t size = std::min<uint64_t>(buflen - i, 256);
+          stateChange.memoryAddresses.push_back({bufPtr + i, size});
+          stateChange.memoryAddressValues.push_back(RegisterValue(buf.data() + i, size));      }
 
       break;
     }
@@ -1261,33 +1264,17 @@ void SyscallHandler::readLinkAt(std::string path, size_t length) {
 }
 
 uint64_t SyscallHandler::getDirFd(int64_t dfd, std::string pathname) {
-  // std::cout << pathname << std::endl;
-  // for (int i = 0; i < pathname.size(); i++)
-  //   std::cout << std::hex << unsigned(pathname.c_str()[i]) << std::dec <<
-  //   ",";
-  // std::cout << "\b" << std::endl;
-  // Resolve absolute path to target file
-  char absolutePath[PATH_MAX_LEN];
-  char* realpathRet = realpath(pathname.c_str(), absolutePath);
+  // -100 is AT_FDCWD on Linux; return the host's AT_FDCWD
+  if (dfd == -100) return AT_FDCWD;
 
-  int64_t dfd_temp = AT_FDCWD;
-  if (dfd != -100) {
-    dfd_temp = dfd;
-    // If absolute path used then dfd is dis-regarded. Otherwise need to see
-    // if fd exists for directory referenced
-    if ((pathname.c_str()[0] == '\0') ||
-        (strncmp(pathname.c_str(), absolutePath, strlen(absolutePath)) != 0)) {
-      auto entry =
-          OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(dfd);
-      if (!entry.isValid()) {
-        return -1;
-      }
-      dfd_temp = entry.getFd();
-      // std::cout << "getDirFd:'" << pathname << "':" << dfd << ":" << dfd_temp
-      //           << ":'" << entry.getFilename() << "'" << std::endl;
-    }
-  }
-  return dfd_temp;
+  // dirfd is dis-regarded for absolute paths
+  if (!pathname.empty() && pathname[0] == '/') return AT_FDCWD;
+
+  // Otherwise, paths are resolved against dirfd
+  auto entry =
+      OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(dfd);
+  if (!entry.isValid()) return -1;
+  return entry.getFd();
 }
 
 std::string SyscallHandler::getSpecialFile(const std::string filename) {

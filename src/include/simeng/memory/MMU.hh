@@ -258,11 +258,11 @@ class MMU {
   // uint64_t numTLBMSHRBlocks_ = 0;
 
   std::unordered_map<uint64_t, cacheMSHR> l1MSHRs_;
-  uint64_t moBufferSize_ = 4;
-  uint64_t uniqueActiveMSHRs_ = 0;
+  // uint64_t moBufferSize_ = 4;
+  // uint64_t uniqueActiveMSHRs_ = 0;
   uint64_t miBufferSize_ = 43;
   uint64_t totalActiveMSHRs_ = 0;
-  uint64_t assumedCacheMissedCycles_ = 46;
+  // uint64_t assumedCacheMissedCycles_ = 46;
   uint64_t numCacheMisses_ = 0;
   uint64_t numCacheMSHRBlocks_ = 0;
 

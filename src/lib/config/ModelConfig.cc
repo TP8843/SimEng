@@ -1,3 +1,8 @@
+// NOTE: This define must come before ANY include that (transitively) includes
+// "simeng/config/yaml/ryml.hh". It makes this translation unit compile the
+// single-header rapidyaml implementation; if ryml.hh is included first, its
+// include guard skips the implementation and libsimeng fails to link with
+// undefined c4::yml symbols.
 #define RYML_SINGLE_HDR_DEFINE_NOW
 #include "simeng/config/ModelConfig.hh"
 
@@ -410,6 +415,46 @@ void ModelConfig::setExpectations(bool isDefault) {
   expectations_["Process-Image"]["Stack-Size"].setValueBounds<uint64_t>(
       1, UINT64_MAX);
 
+  expectations_["Process-Image"].addChild(
+      ExpectationNode::createExpectation<uint64_t>(200000, "Mmap-Size"));
+  expectations_["Process-Image"]["Mmap-Size"].setValueBounds<uint64_t>(
+      1, UINT64_MAX);
+
+  // Early check on ["Process-Image"][wildcard] as values are needed to inform
+  // the expected lower bound of the ["Memory-Hierarchy"]["DRAM"]["Size"] value
+  uint64_t simMemLowerBound = 500000;
+  if (!isDefault) {
+    simMemLowerBound = 0;
+    uint64_t regionSize = 0;
+    std::vector<std::string> subFields = {"Heap-Size", "Stack-Size",
+                                          "Mmap-Size"};
+    // Get the size of each process image region to determine the lower bound of
+    // the simulated memory size
+    for (const auto& field : subFields) {
+      // Default value if not specified in config file
+      regionSize =
+          expectations_["Process-Image"][field].getDefault<uint64_t>();
+
+      if (configTree_.rootref().has_child(ryml::to_csubstr("Process-Image")) && 
+          configTree_["Process-Image"].has_child(ryml::to_csubstr(field))) {
+            ValidationResult result =
+                expectations_["Process-Image"][field].validateConfigNode(
+                    configTree_["Process-Image"][ryml::to_csubstr(field)]);
+            configTree_["Process-Image"][ryml::to_csubstr(field)] >> regionSize;
+            if (!result.valid) {
+                std::cerr
+                    << "[SimEng:ModelConfig] Invalid \"" << field << "\" value of \""
+                    << regionSize << "\" passed in config file due to \""
+                    << result.message
+                    << "\" error. Cannot continue with config validation. Exiting."
+                    << std::endl;
+                exit(1);
+            }      
+        }
+        simMemLowerBound += regionSize;
+    }
+  }
+
   // Register-Set
   expectations_.addChild(ExpectationNode::createExpectation("Register-Set"));
   if (isa_ == ISA::AArch64) {
@@ -598,33 +643,71 @@ void ModelConfig::setExpectations(bool isDefault) {
     }
   }
 
-  // L1-Data-Memory
-  expectations_.addChild(ExpectationNode::createExpectation("L1-Data-Memory"));
-
-  expectations_["L1-Data-Memory"].addChild(
-      ExpectationNode::createExpectation<std::string>("Flat",
-                                                      "Interface-Type"));
-  expectations_["L1-Data-Memory"]["Interface-Type"].setValueSet(
-      std::vector<std::string>{"Flat", "Fixed", "External"});
-
-  // L1-Instruction-Memory
+  // Memory-Hierarchy
   expectations_.addChild(
-      ExpectationNode::createExpectation("L1-Instruction-Memory"));
+      ExpectationNode::createExpectation("Memory-Hierarchy"));
 
-  expectations_["L1-Instruction-Memory"].addChild(
-      ExpectationNode::createExpectation<std::string>("Flat",
-                                                      "Interface-Type"));
-  expectations_["L1-Instruction-Memory"]["Interface-Type"].setValueSet(
-      std::vector<std::string>{"Flat", "Fixed", "External"});
+  expectations_["Memory-Hierarchy"].addChild(
+      ExpectationNode::createExpectation<uint64_t>(64, "Cache-Line-Width", true));
+  expectations_["Memory-Hierarchy"]["Cache-Line-Width"]
+      .setValueBounds<uint64_t>(1, UINT16_MAX);
+
+  // Early check on ["Memory-Hierarchy"]["Cache-Line-Width"] as values are
+  // needed to inform the expected lower bound of the
+  // ["Memory-Hierarchy"]["L1-Data"]["Size"] value
+  uint64_t cacheLineWidth = expectations_["Memory-Hierarchy"]["Cache-Line-Width"].getDefault<uint64_t>();
+  if (!isDefault && configTree_.rootref().has_child(ryml::to_csubstr("Memory-Hierarchy")) &&
+      configTree_["Memory-Hierarchy"].has_child(ryml::to_csubstr("Cache-Line-Width"))) {
+    ValidationResult result =
+        expectations_["Memory-Hierarchy"]["Cache-Line-Width"]
+            .validateConfigNode(
+                configTree_["Memory-Hierarchy"]["Cache-Line-Width"]);
+    configTree_["Memory-Hierarchy"]["Cache-Line-Width"] >> cacheLineWidth;
+    if (!result.valid) {
+      std::cerr << "[SimEng:ModelConfig] Invalid Cache-Line-Width value of \""
+                << cacheLineWidth << "\" passed in config file due to \""
+                << result.message
+                << "\" error. Cannot continue with config validation. Exiting."
+                << std::endl;
+      exit(1);
+    }
+  }
+
+  expectations_["Memory-Hierarchy"].addChild(
+      ExpectationNode::createExpectation("L1-Data"));
+  
+  expectations_["Memory-Hierarchy"]["L1-Data"].addChild(
+      ExpectationNode::createExpectation<uint64_t>(1, "Access-Latency", true));
+  expectations_["Memory-Hierarchy"]["L1-Data"]["Access-Latency"]
+      .setValueBounds<uint64_t>(1, UINT16_MAX);
+  
+  expectations_["Memory-Hierarchy"]["L1-Data"].addChild(
+      ExpectationNode::createExpectation<uint64_t>(32768, "Size", true));
+  expectations_["Memory-Hierarchy"]["L1-Data"]["Size"].setValueBounds<uint64_t>(
+      cacheLineWidth, UINT64_MAX);
+  
+  expectations_["Memory-Hierarchy"].addChild(
+      ExpectationNode::createExpectation("DRAM"));
+
+  expectations_["Memory-Hierarchy"]["DRAM"].addChild(
+      ExpectationNode::createExpectation<std::string>(
+          "Flat", "Interface-Type", true));
+  expectations_["Memory-Hierarchy"]["DRAM"]["Interface-Type"]
+      .setValueSet(std::vector<std::string>{"Flat", "Fixed"});
+  
+  expectations_["Memory-Hierarchy"]["DRAM"].addChild(
+      ExpectationNode::createExpectation<uint64_t>(1, "Access-Latency", true));
+  expectations_["Memory-Hierarchy"]["DRAM"]["Access-Latency"]
+      .setValueBounds<uint64_t>(1, UINT16_MAX);
+  
+  expectations_["Memory-Hierarchy"]["DRAM"].addChild(
+      ExpectationNode::createExpectation<uint64_t>(104857600, "Size", true));
+  expectations_["Memory-Hierarchy"]["DRAM"]["Size"].setValueBounds<uint64_t>(
+      simMemLowerBound, UINT64_MAX);
 
   // LSQ-L1-Interface
   expectations_.addChild(
       ExpectationNode::createExpectation("LSQ-L1-Interface"));
-
-  expectations_["LSQ-L1-Interface"].addChild(
-      ExpectationNode::createExpectation<uint64_t>(4, "Access-Latency"));
-  expectations_["LSQ-L1-Interface"]["Access-Latency"].setValueBounds<uint64_t>(
-      1, UINT16_MAX);
 
   expectations_["LSQ-L1-Interface"].addChild(
       ExpectationNode::createExpectation<bool>(false, "Exclusive"));
@@ -838,7 +921,7 @@ void ModelConfig::setExpectations(bool isDefault) {
       ExpectationNode::createExpectation<std::string>("", "Features", true));
 
   expectations_["CPU-Info"].addChild(
-      ExpectationNode::createExpectation<std::string>("0x0", "CPU-Implementer",
+      ExpectationNode::createExpectation<std::string>("0x00", "CPU-Implementer",
                                                       true));
 
   expectations_["CPU-Info"].addChild(
@@ -852,7 +935,7 @@ void ModelConfig::setExpectations(bool isDefault) {
                                                       true));
 
   expectations_["CPU-Info"].addChild(
-      ExpectationNode::createExpectation<std::string>("0x0", "CPU-Part", true));
+      ExpectationNode::createExpectation<std::string>("0x000", "CPU-Part", true));
 
   expectations_["CPU-Info"].addChild(
       ExpectationNode::createExpectation<uint64_t>(0, "CPU-Revision", true));
@@ -863,6 +946,11 @@ void ModelConfig::setExpectations(bool isDefault) {
       ExpectationNode::createExpectation<uint64_t>(1, "Package-Count", true));
   expectations_["CPU-Info"]["Package-Count"].setValueBounds<uint64_t>(
       1, UINT16_MAX);
+
+  // Environment-Variables
+  expectations_.addChild(ExpectationNode::createExpectation<std::string>(
+      "", "Environment-Variables", true));
+  expectations_["Environment-Variables"].setAsSequence();
 }
 
 void ModelConfig::recursiveValidate(ExpectationNode expectation,
@@ -1062,29 +1150,30 @@ void ModelConfig::postValidation() {
         << "' does not exist\n";
   }
 
-  // Ensure the L1-[Data|Instruction]-Memory:Interface-Type restrictions are
-  // enforced
-  std::string simMode =
-      configTree_["Core"]["Simulation-Mode"].as<std::string>();
-  // Currently, only outoforder core types can use non-Flat L1-Data-Memory
-  // interfaces
-  if (simMode != "outoforder") {
-    std::string l1dType =
-        configTree_["L1-Data-Memory"]["Interface-Type"].as<std::string>();
-    if (l1dType != "Flat")
-      invalid_ << "\t- Only a Flat L1-Data-Memory Interface-Type may be used "
-                  "with the "
-               << simMode << " Simulation-Mode. Interface-Type used is "
-               << l1dType << "\n";
-  }
+//   // Ensure the L1-[Data|Instruction]-Memory:Interface-Type restrictions are
+//   // enforced
+//   std::string simMode =
+//       configTree_["Core"]["Simulation-Mode"].as<std::string>();
+//   // Currently, only outoforder core types can use non-Flat L1-Data-Memory
+//   // interfaces
+//   if (simMode != "outoforder") {
+//     std::string l1dType =
+//         configTree_["L1-Data-Memory"]["Interface-Type"].as<std::string>();
+//     if (l1dType != "Flat")
+//       invalid_ << "\t- Only a Flat L1-Data-Memory Interface-Type may be used "
+//                   "with the "
+//                << simMode << " Simulation-Mode. Interface-Type used is "
+//                << l1dType << "\n";
+//   }
+// 
+//   // Currently, only a Flat L1-Instruction-Memory:Interface-Type is supported
+//   std::string l1iType =
+//       configTree_["L1-Instruction-Memory"]["Interface-Type"].as<std::string>();
+//   if (l1iType != "Flat")
+//     invalid_ << "\t- Only a 'Flat' L1-Instruction-Memory Interface-Type is "
+//                 "supported. Interface-Type used is "
+//              << l1iType << "\n";
 
-  // Currently, only a Flat L1-Instruction-Memory:Interface-Type is supported
-  std::string l1iType =
-      configTree_["L1-Instruction-Memory"]["Interface-Type"].as<std::string>();
-  if (l1iType != "Flat")
-    invalid_ << "\t- Only a 'Flat' L1-Instruction-Memory Interface-Type is "
-                "supported. Interface-Type used is "
-             << l1iType << "\n";
 
   if (isa_ == ISA::AArch64) {
     // Ensure LSQ-L1-Interface Load/Store Bandwidth is large enough to

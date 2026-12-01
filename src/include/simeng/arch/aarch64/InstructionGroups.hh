@@ -1,4 +1,8 @@
+#pragma once
+
+#include <cstdint>
 #include <unordered_map>
+#include <vector>
 
 namespace simeng {
 namespace arch {

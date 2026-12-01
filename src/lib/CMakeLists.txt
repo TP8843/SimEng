@@ -25,8 +25,8 @@ set(SIMENG_SOURCES
     memory/MMU.cc
     memory/SimpleMem.cc
     models/emulation/Core.cc
-    models/inorder/Core.cc
-    models/outoforder/Core.cc
+#    models/inorder/Core.cc
+#    models/outoforder/Core.cc
     pipeline/A64FXPortAllocator.cc
     pipeline/BalancedPortAllocator.cc
     pipeline/M1PortAllocator.cc

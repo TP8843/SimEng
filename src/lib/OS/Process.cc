@@ -231,7 +231,6 @@ void Process::loadElf(Elf& elf) {
 void Process::loadInterpreter(Elf& elf) {
   auto interpreter = elf.getInterpreter();
   auto& interp_ehdr = interpreter->elf_header;
-  bool addr_not_set = true;
 
   uint64_t bss = 0;
   uint64_t brk = 0;
@@ -427,25 +426,23 @@ void Process::archSetup<arch::aarch64::Architecture>() {
   // Revision [3:0]
   ryml::ConstNodeRef config = config::SimInfo::getConfig();
   uint64_t idInfo = 0;
-  std::string ImplementerStr;
-  config["CPU-Info"]["CPU-Implementer"] >> ImplementerStr;
-  uint64_t Implementer =
-      std::stoi(ImplementerStr.substr(2, 1), nullptr, 16) * 16 +
-      std::stoi(ImplementerStr.substr(3, 1), nullptr, 16);
-  std::string VariantStr;
-  config["CPU-Info"]["CPU-Variant"] >> VariantStr;
-  uint64_t Variant = std::stoi(VariantStr.substr(2, 1), nullptr, 16);
+
+  std::string implementerStr, variantStr, partStr, revisionStr;
+  config["CPU-Info"]["CPU-Implementer"] >> implementerStr;
+  config["CPU-Info"]["CPU-Variant"] >> variantStr;
+  config["CPU-Info"]["CPU-Part"] >> partStr;
+  config["CPU-Info"]["CPU-Revision"] >> revisionStr;
+
+  // Base 16 can accept an optional 0x prefix
+  uint64_t Implementer = std::stoul(implementerStr, nullptr, 16) & 0xFF;
+  uint64_t Variant = std::stoul(variantStr, nullptr, 16) & 0xF;
   uint64_t Architecture = 0xf;
-  std::string PartnumStr;
-  config["CPU-Info"]["CPU-Part"] >> PartnumStr;
-  uint64_t Partnum = std::stoi(PartnumStr.substr(2, 1), nullptr, 16) * 256 +
-                     std::stoi(PartnumStr.substr(3, 1), nullptr, 16) * 16 +
-                     std::stoi(PartnumStr.substr(4, 1), nullptr, 16);
-  std::string RevisionStr;
-  config["CPU-Info"]["CPU-Revision"] >> RevisionStr;
-  uint64_t Revision = std::stoi(RevisionStr);
+  uint64_t Partnum = std::stoul(partStr, nullptr, 16) & 0xFFF;
+  uint64_t Revision = std::stoi(revisionStr);
+  
   idInfo |= (Implementer << 24) | (Variant << 20) | (Architecture << 16) |
             (Partnum << 4) | Revision;
+  
   context_.regFile[arch::aarch64::RegisterType::SYSTEM]
                   [config::SimInfo::getSysRegVecIndex(
                       aarch64_sysreg::AARCH64_SYSREG_MIDR_EL1)] = {
@@ -485,6 +482,10 @@ uint64_t Process::createStack(uint64_t stackStart) {
   for (size_t i = 0; i < config["Environment-Variables"].num_children(); i++) {
     std::string envVar;
     config["Environment-Variables"][i] >> envVar;
+
+    // Ignore empty strings as they are not valid environment variables
+    if (envVar.empty()) continue;
+    
     for (int i = 0; i < envVar.size(); i++) {
       stringBytes.push_back(envVar.c_str()[i]);
     }

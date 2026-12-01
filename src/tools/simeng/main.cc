@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
 
   // Use Data-Memory's Interface-Type value to create simulation memory
   std::shared_ptr<simeng::memory::Mem> memory;
-  std::string dType_string = simeng::config::SimInfo::getConfig()["L1-Data-Memory"]["Interface-Type"].as<std::string>();
+  std::string dType_string = simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"]["Interface-Type"].as<std::string>();
   
   if (dType_string == "Fixed") {
     memory = std::make_shared<simeng::memory::FixedLatencyMemory>(memorySize, latency);

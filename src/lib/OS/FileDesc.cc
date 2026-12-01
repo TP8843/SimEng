@@ -90,7 +90,6 @@ int FileDescArray::removeFDEntry(int vfd) {
               << vfd << std::endl;
     return EBADF;
   }
-  int fd = entry.getFd();
   if (close(entry.getFd()) == -1) {
     std::cerr << "[SimEng:FileDescArray] Error closing file with filename:  "
               << entry.getFilename() << std::endl;

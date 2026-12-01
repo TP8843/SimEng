@@ -1,4 +1,5 @@
 #include "simeng/CoreInstance.hh"
+#include "simeng/arch/riscv/OperandBypassMaps/AllToAllBypassMap.hh"
 
 namespace simeng {
 
@@ -8,20 +9,21 @@ CoreInstance::CoreInstance(
     : config_(config::SimInfo::getConfig()),
       mmu_(mmu),
       handleSyscall_(handleSyscall),
-      updateCoreDescInOS_(updateCoreDescInOS),
-      kernel_(kernel::Linux(
-          config_["CPU-Info"]["Special-File-Dir-Path"].as<std::string>())) {
+      updateCoreDescInOS_(updateCoreDescInOS) {
   createCore();
 }
 
 void CoreInstance::createCore() {
   // Create the architecture and operand bypass map, with knowledge of the OS 
   // std::string bypassMapType = config_[][].as<stdLLstring>();
+  // TODO: Handle bypass map type from config
   if (config::SimInfo::getISA() == config::ISA::RV64) {
     arch_ = std::make_unique<arch::riscv::Architecture>();
+    operandBypassMap_ = std::make_unique<arch::riscv::AllToAllBypassMap>();
     
   } else if (config::SimInfo::getISA() == config::ISA::AArch64) {
     arch_ = std::make_unique<arch::aarch64::Architecture>();
+    operandBypassMap_ = std::make_unique<arch::aarch64::AllToAllBypassMap>();
   }
 
   std::string predictorType =
@@ -79,36 +81,21 @@ void CoreInstance::createCore() {
   }
 
   // Construct the core object based on the defined simulation mode
-  uint64_t entryPoint = process_->getEntryPoint();
   if (config::SimInfo::getSimMode() == config::SimulationMode::Emulation) {
     core_ = std::make_shared<models::emulation::Core>(
-        *instructionMemory_, *dataMemory_, entryPoint, processMemorySize_,
-        *arch_);
+        *arch_, mmu_, handleSyscall_, updateCoreDescInOS_);
   } else if (config::SimInfo::getSimMode() ==
              config::SimulationMode::InOrderPipelined) {
-    core_ = std::make_shared<models::inorder::Core>(
-        *instructionMemory_, *dataMemory_, processMemorySize_, entryPoint,
-        *arch_, *predictor_);
+    // Print an error and exit (not yet implemented)
+    std::cout << "[SimEng:CoreInstance] InOrderPipelined mode not yet implemented."
+              << std::endl;
+    exit(EXIT_FAILURE);
   } else if (config::SimInfo::getSimMode() ==
              config::SimulationMode::Outoforder) {
-    core_ = std::make_shared<models::outoforder::Core>(
-        *instructionMemory_, *dataMemory_, processMemorySize_, entryPoint,
-        *arch_, *predictor_, *portAllocator_, config_);
-  }
-
-  createSpecialFileDirectory();
-
-  return;
-}
-
-void CoreInstance::createSpecialFileDirectory() {
-  // Create the Special Files directory if indicated to do so in Config
-  if (config::SimInfo::getGenSpecFiles()) {
-    SpecialFileDirGen SFdir = SpecialFileDirGen();
-    // Remove any current special files dir
-    SFdir.RemoveExistingSFDir();
-    // Create new special files dir
-    SFdir.GenerateSFDir();
+    // Print an error and exit (not yet implemented)
+    std::cout << "[SimEng:CoreInstance] Outoforder mode not yet implemented."
+              << std::endl;
+    exit(EXIT_FAILURE);
   }
 
   return;
@@ -125,36 +112,6 @@ std::shared_ptr<Core> CoreInstance::getCore() const {
     exit(1);
   }
   return core_;
-}
+} 
 
-std::shared_ptr<memory::MemoryInterface> CoreInstance::getDataMemory() const {
-  if (setDataMemory_ && (dataMemory_ == nullptr)) {
-    std::cerr << "[SimEng:CoreInstance] `External` data memory object not set."
-              << std::endl;
-    exit(1);
-  }
-  return dataMemory_;
-}
-
-std::shared_ptr<memory::MemoryInterface> CoreInstance::getInstructionMemory()
-    const {
-  if (setInstructionMemory_ && (instructionMemory_ == nullptr)) {
-    std::cerr
-        << "`[SimEng:CoreInstance] External` instruction memory object not set."
-        << std::endl;
-    exit(1);
-  }
-  return instructionMemory_;
-}
-
-std::shared_ptr<char> CoreInstance::getProcessImage() const {
-  return processMemory_;
-}
-
-uint64_t CoreInstance::getProcessImageSize() const {
-  return processMemorySize_;
-}
-
-uint64_t CoreInstance::getHeapStart() const { return process_->getHeapStart(); }
-
-}  // namespace simeng
+} // namespace simeng

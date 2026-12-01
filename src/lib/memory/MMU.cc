@@ -19,17 +19,17 @@ MMU::MMU(VAddrTranslator fn, std::function<void()> signalPFQClear)
   if (config::SimInfo::getValue<std::string>(
           config["Core"]["Simulation-Mode"]) != "emulation") {
     loadBandwidth_ = config::SimInfo::getValue<uint64_t>(
-        config["LSQ-Memory-Interface"]["Load-Bandwidth"]);
+        config["LSQ-L1-Interface"]["Load-Bandwidth"]);
     storeBandwidth_ = config::SimInfo::getValue<uint64_t>(
-        config["LSQ-Memory-Interface"]["Store-Bandwidth"]);
+        config["LSQ-L1-Interface"]["Store-Bandwidth"]);
     requestLimit_ = config::SimInfo::getValue<uint64_t>(
-        config["LSQ-Memory-Interface"]["Permitted-Requests-Per-Cycle"]);
+        config["LSQ-L1-Interface"]["Permitted-Requests-Per-Cycle"]);
     loadRequestLimit_ = config::SimInfo::getValue<uint64_t>(
-        config["LSQ-Memory-Interface"]["Permitted-Loads-Per-Cycle"]);
+        config["LSQ-L1-Interface"]["Permitted-Loads-Per-Cycle"]);
     storeRequestLimit_ = config::SimInfo::getValue<uint64_t>(
-        config["LSQ-Memory-Interface"]["Permitted-Stores-Per-Cycle"]);
+        config["LSQ-L1-Interface"]["Permitted-Stores-Per-Cycle"]);
     exclusiveRequests_ = config::SimInfo::getValue<bool>(
-        config["LSQ-Memory-Interface"]["Exclusive"]);
+        config["LSQ-L1-Interface"]["Exclusive"]);
   } else {
     // If core model is emulation, remove all bandwidth and request limits. This
     // ensures single cycle processing of each instruction.
@@ -801,11 +801,10 @@ void MMU::requestInstrRead(const MemoryAccessTarget& target) {
 
 requestSuccess MMU::requestTranslation(
     const std::shared_ptr<Instruction>& uop) {
-  uint64_t seqId = uop->getSequenceId();
 
   // Determine if lacking TLB/Cache MSHRs is blocking the cache
   // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_) {
-  //   numTLBMSHRBlocks_++;
+  //   numTLBMSHRBlocks_++;ƒ
   //   return requestSuccess::TLB_MSHR;
   // } else
   if (totalActiveMSHRs_ >= miBufferSize_) {

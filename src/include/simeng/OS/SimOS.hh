@@ -206,13 +206,13 @@ class SimOS {
     waitingProcs_.push_front(procPtr);
   };
 
-  /** Method which is used to recieve a CoreInfo object from a simulation core
+  /** Method which is used to receive a CoreInfo object from a simulation core
    * corresponding to coreId. */
-  void recieveCoreInfo(CoreInfo cinfo, bool forClone);
+  void receiveCoreInfo(CoreInfo cinfo, bool forClone);
 
-  /** Method used to recieve an interrupt response from a simulation core
+  /** Method used to receive an interrupt response from a simulation core
    * corresponding to coreId. */
-  void recieveInterruptResponse(bool success, uint16_t coreId);
+  void receiveInterruptResponse(bool success, uint16_t coreId);
 
   /** Method used to register a CoreProxy object. */
   void registerCoreProxy(CoreProxy proxy) { coreProxy_ = proxy; }

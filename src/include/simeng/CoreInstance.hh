@@ -6,18 +6,23 @@
 #include "simeng/Elf.hh"
 #include "simeng/OS/SimOS.hh"
 #include "simeng/OS/SyscallHandler.hh"
+#include "simeng/OperandBypassMap.hh"
 #include "simeng/arch/Architecture.hh"
 #include "simeng/arch/aarch64/Architecture.hh"
+#include "simeng/arch/aarch64/OperandBypassMaps/A64fxBypassMap.hh"
+#include "simeng/arch/aarch64/OperandBypassMaps/AllToAllBypassMap.hh"
+#include "simeng/arch/aarch64/OperandBypassMaps/NoneToNoneBypassMap.hh"
 #include "simeng/arch/riscv/Architecture.hh"
+#include "simeng/arch/riscv/OperandBypassMaps/AllToAllBypassMap.hh"
+#include "simeng/arch/riscv/OperandBypassMaps/NoneToNoneBypassMap.hh"
 #include "simeng/branchpredictors/AlwaysNotTakenPredictor.hh"
 #include "simeng/branchpredictors/GenericPredictor.hh"
 #include "simeng/branchpredictors/PerceptronPredictor.hh"
 #include "simeng/branchpredictors/TAGEPredictor.hh"
 #include "simeng/config/SimInfo.hh"
-#include "simeng/kernel/Linux.hh"
 #include "simeng/models/emulation/Core.hh"
-#include "simeng/models/inorder/Core.hh"
-#include "simeng/models/outoforder/Core.hh"
+// #include "simeng/models/inorder/Core.hh"
+// #include "simeng/models/outoforder/Core.hh"
 #include "simeng/pipeline/A64FXPortAllocator.hh"
 #include "simeng/pipeline/BalancedPortAllocator.hh"
 #include "simeng/pipeline/M1PortAllocator.hh"
@@ -32,7 +37,7 @@ class CoreInstance {
                arch::sendSyscallToHandler handleSyscall,
                std::function<void(OS::cpuContext, uint16_t, CoreStatus, uint64_t)> updateCoreDescInOS);
 
-  ~CoreInstance();
+  ~CoreInstance() {};
 
   /** Construct the core and all its associated simulation objects after the
    * process and memory interfaces have been instantiated. */
@@ -46,9 +51,6 @@ class CoreInstance {
 
   /** The config file describing the modelled core to be created. */
   ryml::ConstNodeRef config_;
-
-  /** The SimEng Linux kernel object. */
-  simeng::kernel::Linux kernel_;
 
   /** Reference to the SimEng SimOS process object. */
   std::unique_ptr<simeng::OS::Process> process_ = nullptr;
