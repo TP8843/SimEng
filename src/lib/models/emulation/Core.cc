@@ -40,10 +40,13 @@ void Core::tick() {
       idle_ticks_++;
       return;
     case CoreStatus::switching:
-      // Ensure there are no instructions left to execute and there's no active
-      // exception before context switching.
-      if (microOps_.empty() && (exceptionGenerated_ == false) &&
-          pendingReads_ == 0) {
+      // Ensure there are no instructions left to execute,
+      // no pending reads/writes,
+      // and there's no active exception before context switching.
+      if (microOps_.empty() && (exceptionGenerated_ == false) && 
+          pendingReads_ == 0 &&
+          readRequestPending_ == false &&
+          writeRequestPending_ == false) {
         macroOp_.clear();
         pendingReads_ = 0;
         previousAddresses_.clear();
@@ -103,6 +106,26 @@ void Core::tick() {
       subInsns_++;
       microOps_.pop();
     }
+    return;
+  }
+
+  if (readRequestPending_) {
+    auto& uop = microOps_.front();
+    if (issueRead(uop)) {
+      readRequestPending_ = false;
+      pendingReads_ = uop->getGeneratedAddresses().size();
+    }
+
+    return;
+  }
+
+  if (writeRequestPending_) {
+    auto& uop = microOps_.front();
+    if (issueWrite(uop)) {
+      writeRequestPending_ = false;
+      completeStore(uop);
+    }
+
     return;
   }
 
@@ -198,10 +221,17 @@ void Core::tick() {
     if (addresses.size() > 0) {
       // Memory reads are required; request them, set `pendingReads_`
       // accordingly, and end the cycle early
-      mmu_->requestRead(uop);
+
       // Store addresses for use by next store data operation
       previousAddresses_.assign(addresses.begin(), addresses.end());
-      pendingReads_ = addresses.size();
+
+      // If read request can be issued, do so; otherwise, mark as pending
+      if (issueRead(uop)) {
+        pendingReads_ = addresses.size();
+      } else {
+        readRequestPending_ = true;
+      }
+      
       return;
     } else {
       // Early execution due to lacking addresses
@@ -233,14 +263,6 @@ void Core::tick() {
 
 void Core::execute(std::shared_ptr<Instruction>& uop) {
   uop->execute();
-  // if (currentTID_ == 1) {
-  // outputFile_ << currentTID_ << "|" << std::hex <<
-  // uop->getInstructionAddress()
-  //             << std::dec;
-  // outputFile_ << ":0x" << std::hex << uop->getSequenceId() << std::dec;
-  // outputFile_ << ":0x" << std::hex << uop->getInstructionId() << std::dec;
-  // outputFile_ << std::endl;
-  // }
 
   if (uop->exceptionEncountered()) {
     handleException(uop);
@@ -250,30 +272,18 @@ void Core::execute(std::shared_ptr<Instruction>& uop) {
   if (uop->isStoreData()) {
     auto data = uop->getData();
     if (data.size() != 0) {
-      // if (currentTID_ == 1) {
-      // for (int i = 0; i < previousAddresses_.size(); i++) {
-      //   outputFile_ << currentTID_ << "|\tAddr " << std::hex
-      //               << previousAddresses_[i].vaddr << std::dec << " <- "
-      //               << std::hex;
-      //   for (int j = data[i].size() - 1; j >= 0; j--) {
-      //     if (data[i].getAsVector<uint8_t>()[j] < 16) outputFile_ << "0";
-      //     outputFile_ << unsigned(data[i].getAsVector<uint8_t>()[j]);
-      //   }
-      //   outputFile_ << std::dec << std::endl;
-      // }
-      // }
-
       assert(data.size() == previousAddresses_.size() &&
           "[SimEng:Core] Store data count does not match generated addresses");
-      
-      uop->setMemoryAddresses(previousAddresses_);
-      mmu_->requestWrite(uop, data);
-      if (uop->isStoreCond()) {
-        inFlightStoreCondReqs_ = previousAddresses_.size();
-        // Return early as we don't want to write back until we have the
-        // response
-        return;
+
+      // Set memory addresses for the write request
+      uop->setMemoryAddresses(previousAddresses_);      
+
+      if (!issueWrite(uop)) {
+        writeRequestPending_ = true;
+        return; // Retried next tick
       }
+
+      return completeStore(uop);
     }
   } else if (uop->isBranch()) {
     pc_ = uop->getBranchAddress();
@@ -287,38 +297,7 @@ void Core::execute(std::shared_ptr<Instruction>& uop) {
   }
 
   // Writeback
-  auto results = uop->getResults();
-  auto destinations = uop->getDestinationRegisters();
-
-  // if (uop->isLoad()) {
-  //   for (int i = 0; i < uop->getGeneratedAddresses().size(); i++)
-  //     outputFile_ << currentTID_ << "|\tAddr " << std::hex
-  //                 << uop->getGeneratedAddresses()[i].vaddr << std::dec << "("
-  //                 << uop->getGeneratedAddresses()[i].size << "B)" <<
-  //                 std::endl;
-  // }
-  for (size_t i = 0; i < results.size(); i++) {
-    auto reg = destinations[i];
-    // if (currentTID_ == 1) {
-    // outputFile_ << "\t{" << unsigned(destinations[i].type) << ":"
-    //             << destinations[i].tag << "}"
-    //             << " <- " << std::hex;
-    // for (int j = results[i].size() - 1; j >= 0; j--) {
-    //   if (unsigned(results[i].getAsVector<uint8_t>()[j]) < 16)
-    //     outputFile_ << "0";
-
-    //   outputFile_ << unsigned(results[i].getAsVector<uint8_t>()[j]);
-    // }
-    // outputFile_ << std::dec << std::endl;
-    registerFileSet_.set(reg, results[i]);
-  }
-
-  if (uop->isLastMicroOp()) {
-    instructionsExecuted_++;
-    subInsns_++;
-  }
-
-  microOps_.pop();
+  writeback(uop);
 }
 
 void Core::handleException(const std::shared_ptr<Instruction>& instruction) {
@@ -370,6 +349,44 @@ void Core::processException() {
   }
 
   exceptionGenerated_ = false;
+
+  microOps_.pop();
+}
+
+bool Core::issueRead(const std::shared_ptr<Instruction>& uop) {
+  if (uop->getPendingTranslation() == memory::pendingState::WAITING)
+    return false;
+  return mmu_->requestRead(uop) == memory::requestSuccess::SUCCESS;
+}
+
+bool Core::issueWrite(const std::shared_ptr<Instruction>& uop) {
+  if (uop->getPendingTranslation() == memory::pendingState::WAITING)
+    return false;
+  return mmu_->requestWrite(uop, uop->getData()) == memory::requestSuccess::SUCCESS;
+}
+
+void Core::completeStore(std::shared_ptr<Instruction>& uop) {
+  if (uop->isStoreCond()) {
+    inFlightStoreCondReqs_ = previousAddresses_.size();
+    return;
+  }
+
+  writeback(uop);
+}
+
+void Core::writeback(std::shared_ptr<Instruction>& uop) {
+  auto results = uop->getResults();
+  auto destinations = uop->getDestinationRegisters();
+
+  for (size_t i = 0; i < results.size(); i++) {
+    auto reg = destinations[i];
+    registerFileSet_.set(reg, results[i]);
+  }
+
+  if (uop->isLastMicroOp()) {
+    instructionsExecuted_++;
+    subInsns_++;
+  }
 
   microOps_.pop();
 }

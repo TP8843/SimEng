@@ -89,6 +89,16 @@ class Core : public simeng::Core {
   /** Process the active exception. */
   void processException();
 
+  /** Try to hand `uop`'s reads/writes to the MMU. Returns true if accepted. */
+  bool issueRead(const std::shared_ptr<Instruction>& uop);
+  bool issueWrite(const std::shared_ptr<Instruction>& uop);
+
+  /** Finish a store once the MMU has accepted its write. */
+  void completeStore(std::shared_ptr<Instruction>& uop);
+
+  /** Write results back and retire `uop`. */
+  void writeback(std::shared_ptr<Instruction>& uop);
+
   /** Create an instance of the exception handler based on the chosen
    * architecture. */
   void exceptionHandlerFactory(config::ISA isa) {
@@ -185,6 +195,10 @@ class Core : public simeng::Core {
   uint64_t inFlightStoreCondReqs_ = 0;
 
   uint64_t subInsns_ = 0;
+
+  /** The front uop's read/write request must be reissued. */
+  bool readRequestPending_ = false;
+  bool writeRequestPending_ = false;
 };
 
 }  // namespace emulation
