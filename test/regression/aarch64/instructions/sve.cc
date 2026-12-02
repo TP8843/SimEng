@@ -7106,13 +7106,13 @@ TEST_P(InstSve, st1b) {
 
   for (uint64_t i = 0; i < (VL / 8); i++) {
     EXPECT_EQ(
-        getMemoryValue<uint8_t>(process_->getInitialStackPointer() - 4095 + i),
+        getMemoryValue<uint8_t>(process_->getStackPointer() - 4095 + i),
         src[i % 16]);
   }
   for (uint64_t i = 0; i < (VL / 16); i++) {
     EXPECT_EQ(getMemoryValue<uint8_t>(4 * (VL / 16) + i), src[i % 16]);
   }
-  uint64_t base = process_->getInitialStackPointer() - 8190 + 4 * (VL / 8);
+  uint64_t base = process_->getStackPointer() - 8190 + 4 * (VL / 8);
   for (uint64_t i = 0; i < (VL / 16); i++) {
     EXPECT_EQ(getMemoryValue<uint8_t>(base + i), src[i % 16]);
   }
@@ -7152,7 +7152,7 @@ TEST_P(InstSve, st1b_scatter) {
 
   for (uint64_t i = 0; i < VL / 64; i++) {
     EXPECT_EQ(
-        getMemoryValue<uint8_t>(process_->getInitialStackPointer() - (3 * i)),
+        getMemoryValue<uint8_t>(process_->getStackPointer() - (3 * i)),
         src[(8 * i) % 16]);
   }
 
@@ -7271,7 +7271,7 @@ TEST_P(InstSve, st1d) {
   )");
 
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() -
                                        4095 + (i * 8)),
               src[i % 4]);
   }
@@ -7314,7 +7314,7 @@ TEST_P(InstSve, st1d_multivec) {
   )");
 
   for (uint64_t i = 0; i < (VL / 32); i++) {
-    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() -
                                        4095 + (i * 8)),
               src[i % 4]);
     EXPECT_EQ(getMemoryValue<uint64_t>(65792 + (4 * (VL / 8)) + (i * 8)),
@@ -7346,7 +7346,7 @@ TEST_P(InstSve, st1d_multivec) {
     st1d {z0.d - z3.d}, pn8, [x4, #8, mul vl]
   )");
   for (uint64_t i = 0; i < (VL / 16); i++) {
-    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() -
                                        4095 + (i * 8)),
               src[i % 4]);
     EXPECT_EQ(getMemoryValue<uint64_t>(65792 + (8 * (VL / 8)) + (i * 8)),
@@ -7376,10 +7376,10 @@ TEST_P(InstSve, st2d) {
   )");
 
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() -
                                        4095 + (2 * i * 8)),
               3);
-    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() -
                                        4095 + (2 * i * 8) + 8),
               4);
   }
@@ -7416,16 +7416,16 @@ TEST_P(InstSve, st4w) {
   )");
 
   for (uint64_t i = 0; i < (VL / 32); i++) {
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (4 * i * 4)),
               3);
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (4 * i * 4) + 4),
               4);
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (4 * i * 4) + 8),
               5);
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (4 * i * 4) + 12),
               6);
   }
@@ -7537,7 +7537,7 @@ TEST_P(InstSve, st1w) {
   )");
 
   for (uint64_t i = 0; i < (VL / 32); i++) {
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (i * 4)),
               src[i % 4]);
   }
@@ -7613,7 +7613,7 @@ TEST_P(InstSve, st1w) {
       fillNeonCombined<uint32_t>(
           {0xDEADBEEF, 0x12345678, 0x98765432, 0xABCDEF01}, {0ul}, VL / 16);
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (i * 4)),
               srcC[i]);
   }
@@ -7652,7 +7652,7 @@ TEST_P(InstSve, st1w_multivec) {
     st1w {z0.s, z1.s}, pn8, [x4, x1, lsl #2]
   )");
   for (uint64_t i = 0; i < (VL / 16); i++) {
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (i * 4)),
               src[i % 4]);
     EXPECT_EQ(getMemoryValue<uint32_t>(65792 + (4 * (VL / 8)) + (i * 4)),
@@ -7684,7 +7684,7 @@ TEST_P(InstSve, st1w_multivec) {
     st1w {z0.s - z3.s}, pn8, [x4, #8, mul vl]
   )");
   for (uint64_t i = 0; i < (VL / 8); i++) {
-    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() -
                                        4095 + (i * 4)),
               src[i % 4]);
     EXPECT_EQ(getMemoryValue<uint32_t>(65792 + (8 * (VL / 8)) + (i * 4)),
@@ -7710,7 +7710,7 @@ TEST_P(InstSve, str_predicate) {
   )");
   for (uint64_t i = 0; i < (VL / 64); i++) {
     EXPECT_EQ(
-        getMemoryValue<uint8_t>(process_->getInitialStackPointer() - 4095 + i),
+        getMemoryValue<uint8_t>(process_->getStackPointer() - 4095 + i),
         0xFF);
   }
 
@@ -7727,7 +7727,7 @@ TEST_P(InstSve, str_predicate) {
     str p0, [sp, #1, mul vl]
   )");
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getStackPointer() -
                                       (4095 - (VL / 64)) + i),
               0xDE);
   }
@@ -7745,7 +7745,7 @@ TEST_P(InstSve, str_predicate) {
     str p0, [sp, #2, mul vl]
   )");
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getStackPointer() -
                                       (4095 - (VL / 64) * 2) + i),
               0x12);
   }
@@ -7763,7 +7763,7 @@ TEST_P(InstSve, str_predicate) {
     str p0, [sp, #3, mul vl]
   )");
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getStackPointer() -
                                       (4095 - (VL / 64) * 3) + i),
               0x98);
   }
@@ -7792,7 +7792,7 @@ TEST_P(InstSve, str_vector) {
     str z1, [x1, #4, mul vl]
   )");
   for (uint64_t i = 0; i < (VL / 64); i++) {
-    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer() -
+    EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() -
                                        4095 + (i * 8)),
               src[i % 8]);
   }

@@ -19,13 +19,12 @@
       SME-Matrix-Count: 2,
       SME-Lookup-Table-Count: 8,
     },
-  L1-Data-Memory:
+  Memory-Hierarchy:
     {
-      Interface-Type: Flat,
-    },
-  L1-Instruction-Memory:
-    {
-      Interface-Type: Flat,
+      DRAM:
+        {
+          Interface-Type: Flat,
+        }
     },
   Ports:
     {
@@ -238,12 +237,17 @@ class AArch64RegressionTest : public RegressionTest {
   /** Generate a default YAML-formatted configuration. */
   void generateConfig() const override;
 
-  /** Instantiate an ISA specific architecture from a kernel. */
-  virtual std::unique_ptr<simeng::arch::Architecture> instantiateArchitecture(
-      simeng::kernel::Linux& kernel) const override;
+  /** Instantiate an ISA specific architecture. */
+  virtual std::unique_ptr<simeng::arch::Architecture> createArchitecture() 
+      const override;
 
   /** Create a port allocator for an out-of-order core model. */
   virtual std::unique_ptr<simeng::pipeline::PortAllocator> createPortAllocator(
+    ryml::ConstNodeRef config =
+        simeng::config::SimInfo::getConfig()) const override;
+
+  /** Create an operand bypass map for an out-of-order core model. */
+  virtual std::unique_ptr<simeng::OperandBypassMap> createOperandBypassMap(
       ryml::ConstNodeRef config =
           simeng::config::SimInfo::getConfig()) const override;
 

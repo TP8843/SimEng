@@ -8,6 +8,10 @@
 #include "llvm/MC/MCAsmBackend.h"
 #include "llvm/MC/MCAsmInfo.h"
 #include "llvm/MC/MCCodeEmitter.h"
+#include "simeng/OS/SimOS.hh"
+#include "simeng/OperandBypassMap.hh"
+#include "simeng/Port.hh"
+#include "simeng/memory/Mem.hh"
 
 #if defined(__clang__)
 // Prevent errors due to warnings in included file when using clang
@@ -36,8 +40,6 @@
 #include "simeng/ArchitecturalRegisterFileSet.hh"
 #include "simeng/Core.hh"
 #include "simeng/arch/Architecture.hh"
-#include "simeng/kernel/Linux.hh"
-#include "simeng/kernel/LinuxProcess.hh"
 #include "simeng/pipeline/PortAllocator.hh"
 #include "simeng/version.hh"
 
@@ -67,24 +69,26 @@ class RegressionTest
  protected:
   virtual ~RegressionTest();
 
+  virtual void SetUp() override;
+
   virtual void TearDown() override;
 
   /** Generate a default YAML-formatted configuration. */
   virtual void generateConfig() const = 0;
 
-  /** Instantiate an ISA specific architecture from a kernel. */
-  virtual std::unique_ptr<simeng::arch::Architecture> instantiateArchitecture(
-      simeng::kernel::Linux& kernel) const = 0;
+  /** Instantiate an ISA specific architecture. */
+  virtual std::unique_ptr<simeng::arch::Architecture> createArchitecture()
+      const = 0;
 
   /** Create a port allocator for an out-of-order core model. */
   virtual std::unique_ptr<simeng::pipeline::PortAllocator> createPortAllocator(
+    ryml::ConstNodeRef config =
+        simeng::config::SimInfo::getConfig()) const = 0;
+
+  /** Create an operand bypass map for an out-of-order core model. */
+  virtual std::unique_ptr<simeng::OperandBypassMap> createOperandBypassMap(
       ryml::ConstNodeRef config =
           simeng::config::SimInfo::getConfig()) const = 0;
-
-  /** Create the kernel then instantiate an ISA specific architecture. Populates
-   * the architecture_ member variable. */
-  void createArchitecture(const char* source, const char* triple,
-                          const char* extensions);
 
   /** Run the assembly in `source`, building it for the target `triple` and ISA
    * extensions. */
@@ -112,19 +116,29 @@ class RegressionTest
   template <typename T>
   T getMemoryValue(uint64_t address) const {
     EXPECT_LE(address + sizeof(T), processMemorySize_);
+    uint64_t addr = process_->translate(address);
+    std::vector<char> mem = memory_->getUntimedData(addr, sizeof(T));
     T dest{};
-    std::memcpy(&dest, processMemory_ + address, sizeof(T));
+    std::memcpy(&dest, mem.data(), sizeof(T));
     return dest;
   }
 
+  /** Get a block of memory from process memory starting at `address` and of size `size`. */
+  std::vector<char> getMemoryData(uint64_t address, size_t size) const {
+    EXPECT_LE(address + size, processMemorySize_);
+    uint64_t addr = process_->translate(address);
+    std::vector<char> mem = memory_->getUntimedData(addr, size);
+    return mem;
+  }
+
   /** The initial data to populate the heap with. */
-  std::vector<uint8_t> initialHeapData_;
+  std::vector<char> initialHeapData_;
 
   /** The process to be executed. */
-  std::unique_ptr<simeng::kernel::LinuxProcess> process_;
+  std::shared_ptr<simeng::OS::Process> process_;
 
-  /** The process memory. */
-  char* processMemory_ = nullptr;
+  /** The OS instance to use for the test. */
+  std::shared_ptr<simeng::OS::SimOS> OS_ = nullptr;
 
   /** The output written to stdout during the test. */
   std::string stdout_;
@@ -146,36 +160,27 @@ class RegressionTest
    * extensions. */
   void assemble(const char* source, const char* triple, const char* extensions);
 
-  /** Instantiate the core according to the config. */
-  void createCore(const char* source, const char* triple,
-                  const char* extensions);
+//   /* Pointer to be instantiated for the port allocator. */
+//   std::unique_ptr<simeng::pipeline::PortAllocator> portAllocator_ = nullptr;
+// 
+//   /* Pointer to be instantiated for the branch predictor. */
+//   std::unique_ptr<simeng::BranchPredictor> predictor_ = nullptr;
 
-  /* Pointer to be instantiated for the kernel. */
-  std::unique_ptr<simeng::kernel::Linux> kernel_ = nullptr;
+  /** Memory model to use for the test. */
+  std::shared_ptr<simeng::memory::Mem> memory_ = nullptr;
 
-  /* Pointer to be instantiated for the port allocator. */
-  std::unique_ptr<simeng::pipeline::PortAllocator> portAllocator_ = nullptr;
-
-  /* Pointer to be instantiated for the branch predictor. */
-  std::unique_ptr<simeng::BranchPredictor> predictor_ = nullptr;
-
-  /** All possible data memory interfaces. dataMemory_ set to one of these
-   * depending on core type. */
-  std::unique_ptr<simeng::memory::MemoryInterface> flatDataMemory_ = nullptr;
-  std::unique_ptr<simeng::memory::MemoryInterface> fixedLatencyDataMemory_ =
-      nullptr;
-
-  /** Pointer to be instantiated for the data memory interface. */
-  std::unique_ptr<simeng::memory::MemoryInterface> dataMemory_ = nullptr;
-
-  /** Pointer to be instantiated for the instruction memory interface. */
-  std::unique_ptr<simeng::memory::MemoryInterface> instructionMemory_ = nullptr;
+  std::unique_ptr<simeng::PortMediator<std::unique_ptr<simeng::memory::MemPacket>>> memPort_ = nullptr;
 
   /** Pointer to be instantiated for the core. */
-  std::unique_ptr<simeng::Core> core_ = nullptr;
+  std::shared_ptr<simeng::Core> core_ = nullptr;
+
+  /** Pointer to be instantiated for the core proxy. */
+  std::shared_ptr<simeng::OS::CoreProxy> proxy_ = nullptr;
 
   /** The size of the process memory in bytes. */
   size_t processMemorySize_ = 0;
+
+  bool stdoutCaptured_ = false;
 
   /** True if the test program finished running. */
   bool programFinished_ = false;
@@ -183,6 +188,6 @@ class RegressionTest
   /** The size of the assembled flat binary in bytes. */
   size_t codeSize_ = 0;
 
-  /** The entry point of the process. */
-  uint64_t entryPoint_ = 0;
+  // /** The entry point of the process. */
+  // uint64_t entryPoint_ = 0;
 };

@@ -687,13 +687,13 @@ TEST_P(InstLoad, ldadd) {
   EXPECT_EQ(getGeneralRegister<uint32_t>(6), 48);
   EXPECT_EQ(getGeneralRegister<uint32_t>(7), 128);
 
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() - 1024),
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() - 1024),
             112);
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() - 992),
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() - 992),
             64);
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() - 960),
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() - 960),
             176);
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() - 928),
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() - 928),
             128);
 }
 

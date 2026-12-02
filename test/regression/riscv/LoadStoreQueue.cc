@@ -102,8 +102,9 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(std::make_tuple(EMULATION, "{}"),
                       std::make_tuple(INORDER, "{}"),
                       std::make_tuple(OUTOFORDER,
-                                      "{L1-Data-Memory: "
-                                      "{Interface-Type: Fixed}}")),
+                                      "{Memory-Hierarchy: "
+                                      "{DRAM: "
+                                      "{Interface-Type: Fixed, Access-Latency: 4}}}")),
     paramToString);
 
 }  // namespace

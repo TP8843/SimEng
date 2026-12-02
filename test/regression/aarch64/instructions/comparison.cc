@@ -46,7 +46,7 @@ TEST_P(InstComparison, casal) {
   EXPECT_EQ(getMemoryValue<uint32_t>(getGeneralRegister<uint64_t>(0)),
             0xDEADBEEF);
   EXPECT_EQ(getMemoryValue<uint32_t>(getGeneralRegister<uint64_t>(3)), 100);
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer()), 89);
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer()), 89);
 
   EXPECT_GROUP("casal w1, w2, [x0]", LOAD_INT);
 
@@ -80,7 +80,7 @@ TEST_P(InstComparison, casal) {
   EXPECT_EQ(getMemoryValue<uint64_t>(getGeneralRegister<uint64_t>(0)),
             0xDEADBEEF);
   EXPECT_EQ(getMemoryValue<uint64_t>(getGeneralRegister<uint64_t>(3)), 101);
-  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getInitialStackPointer()), 76);
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer()), 76);
 
   EXPECT_GROUP("casal x1, x7, [sp]", LOAD_INT);
 }

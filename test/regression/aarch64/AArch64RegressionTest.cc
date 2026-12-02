@@ -1,6 +1,7 @@
 #include "AArch64RegressionTest.hh"
 
 #include "simeng/arch/aarch64/Architecture.hh"
+#include "simeng/arch/aarch64/OperandBypassMaps/AllToAllBypassMap.hh"
 #include "simeng/pipeline/BalancedPortAllocator.hh"
 
 using namespace simeng::arch::aarch64;
@@ -47,9 +48,8 @@ void AArch64RegressionTest::generateConfig() const {
 }
 
 std::unique_ptr<simeng::arch::Architecture>
-AArch64RegressionTest::instantiateArchitecture(
-    simeng::kernel::Linux& kernel) const {
-  return std::make_unique<Architecture>(kernel);
+AArch64RegressionTest::createArchitecture() const {
+  return std::make_unique<Architecture>();
 }
 
 std::unique_ptr<simeng::pipeline::PortAllocator>
@@ -66,6 +66,11 @@ AArch64RegressionTest::createPortAllocator(ryml::ConstNodeRef config) const {
   }
   return std::make_unique<simeng::pipeline::BalancedPortAllocator>(
       portArrangement);
+}
+
+std::unique_ptr<simeng::OperandBypassMap>
+AArch64RegressionTest::createOperandBypassMap(ryml::ConstNodeRef config) const {
+  return std::make_unique<simeng::arch::aarch64::AllToAllBypassMap>();
 }
 
 uint8_t AArch64RegressionTest::getNZCV() const {

@@ -452,14 +452,14 @@ TEST_P(Syscall, file_read) {
 
   // Check result of readv operations
   const char refReadv[] = "ABCD\0UV\0EFGH\0\0\0\0MNOPQRST";
-  char* dataReadv = processMemory_ + process_->getHeapStart();
+  std::vector<char> dataReadv = getMemoryData(process_->getHeapStart(), strlen(refReadv));
   for (size_t i = 0; i < strlen(refReadv); i++) {
     EXPECT_EQ(dataReadv[i], refReadv[i]) << "at index i=" << i << '\n';
   }
 
   // Check result of read operation
   const char refRead[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  char* dataRead = processMemory_ + process_->getInitialStackPointer() - 64;
+  std::vector<char> dataRead = getMemoryData(process_->getStackPointer() - 64, strlen(refRead));
   for (size_t i = 0; i < strlen(refRead); i++) {
     EXPECT_EQ(dataRead[i], refRead[i]) << "at index i=" << i << '\n';
   }
@@ -630,7 +630,7 @@ TEST_P(Syscall, readlinkat) {
   )");
 
   EXPECT_EQ(getGeneralRegister<int64_t>(10), reference.size());
-  char* data = processMemory_ + process_->getHeapStart() + 15;
+  std::vector<char> data = getMemoryData(process_->getHeapStart() + 15, reference.size());
   for (size_t i = 0; i < reference.size(); i++) {
     EXPECT_EQ(data[i], reference.c_str()[i]) << "at index i=" << i << '\n';
   }
@@ -1134,30 +1134,31 @@ TEST_P(Syscall, uname) {
   EXPECT_EQ(getGeneralRegister<int64_t>(6), 0);
 
   // Check utsname struct in memory
-  char* data = processMemory_ + process_->getHeapStart();
+  std::vector<char> data = getMemoryData(process_->getHeapStart(), 325);
   const char sysname[] = "Linux";
-  for (size_t i = 0; i < strlen(sysname); i++) EXPECT_EQ(data[i], sysname[i]);
+  size_t counter = 0;
+  for (size_t i = counter; i < strlen(sysname); i++) EXPECT_EQ(data[i], sysname[i]);
 
   // Add 65 to data pointer for reserved length of each string field in Linux
-  data += 65;
+  counter += 65;
   const char nodename[] = "fedora-riscv";
-  for (size_t i = 0; i < strlen(nodename); i++) EXPECT_EQ(data[i], nodename[i]);
+  for (size_t i = counter; i < strlen(nodename); i++) EXPECT_EQ(data[i], nodename[i]);
 
-  data += 65;
+  counter += 65;
   const char release[] = "5.5.0-0.rc5.git0.1.1.riscv64.fc32.riscv64";
-  for (size_t i = 0; i < strlen(release); i++) EXPECT_EQ(data[i], release[i]);
+  for (size_t i = counter; i < strlen(release); i++) EXPECT_EQ(data[i], release[i]);
 
-  data += 65;
+  counter += 65;
   const char version[] = "#1 SMP Mon Jan 6 17:31:22 UTC 2020";
-  for (size_t i = 0; i < strlen(version); i++) EXPECT_EQ(data[i], version[i]);
+  for (size_t i = counter; i < strlen(version); i++) EXPECT_EQ(data[i], version[i]);
 
-  data += 65;
+  counter += 65;
   const char machine[] = "riscv64";
-  for (size_t i = 0; i < strlen(machine); i++) EXPECT_EQ(data[i], machine[i]);
+  for (size_t i = counter; i < strlen(machine); i++) EXPECT_EQ(data[i], machine[i]);
 
-  data += 65;
+  counter += 65;
   const char domainname[] = "(none)";
-  for (size_t i = 0; i < strlen(domainname); i++)
+  for (size_t i = counter; i < strlen(domainname); i++)
     EXPECT_EQ(data[i], domainname[i]);
 }
 
@@ -1271,12 +1272,12 @@ TEST_P(Syscall, gettimeofday) {
 
   // Seconds will be 0 as too much host time would have to elapse in the test
   // suite for 1 simulated second to elapse
-  simeng::kernel::timeval tvLoop0 = {0, 8};
+  simeng::OS::timeval tvLoop0 = {0, 8};
   // tv set to NULL here so no value change will occur
-  simeng::kernel::timeval tvLoop2 = {0, 24};
+  simeng::OS::timeval tvLoop2 = {0, 24};
   // All tz values are set to 0 given values are the displacement from GMT
-  simeng::kernel::timeval tzLoop1 = {0, 0};
-  simeng::kernel::timeval tzLoop2 = {0, 0};
+  simeng::OS::timeval tzLoop1 = {0, 0};
+  simeng::OS::timeval tzLoop2 = {0, 0};
 
   EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart()), tvLoop0.tv_sec);
   EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 8),
@@ -1628,7 +1629,8 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(std::make_tuple(EMULATION, "{}"),
                       std::make_tuple(INORDER, "{}"),
                       std::make_tuple(OUTOFORDER,
-                                      "{L1-Data-Memory: "
-                                      "{Interface-Type: Fixed}}")),
+                                      "{Memory-Hierarchy: "
+                                      "{DRAM: "
+                                      "{Interface-Type: Fixed, Access-Latency: 4}}}")),
     paramToString);
 }  // namespace

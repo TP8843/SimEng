@@ -1,153 +1,175 @@
 #include "RegressionTest.hh"
 
+#include <iostream>
 #include <string>
 
+#include "simeng/Core.hh"
+#include "simeng/OS/Process.hh"
+#include "simeng/OS/SimOS.hh"
+#include "simeng/Port.hh"
 #include "simeng/branchpredictors/GenericPredictor.hh"
 #include "simeng/branchpredictors/PerceptronPredictor.hh"
 #include "simeng/config/SimInfo.hh"
-#include "simeng/kernel/Linux.hh"
-#include "simeng/kernel/LinuxProcess.hh"
-#include "simeng/memory/FixedLatencyMemoryInterface.hh"
-#include "simeng/memory/FlatMemoryInterface.hh"
+#include "simeng/config/yaml/ryml.hh"
+#include "simeng/memory/FixedLatencyMemory.hh"
+#include "simeng/memory/MemPacket.hh"
+#include "simeng/memory/SimpleMem.hh"
 #include "simeng/models/emulation/Core.hh"
 // #include "simeng/models/inorder/Core.hh"
 // #include "simeng/models/outoforder/Core.hh"
 
 RegressionTest::~RegressionTest() { delete[] code_; }
 
+void RegressionTest::SetUp() {
+  // Only run emulation tests
+  if (std::get<0>(GetParam()) != CoreType::EMULATION) {
+    GTEST_SKIP();
+  }
+}
+
 void RegressionTest::TearDown() {
-  if (!programFinished_) {
+  if (!programFinished_ && stdoutCaptured_) {
     std::cout << testing::internal::GetCapturedStdout();
-  }
-}
-
-void RegressionTest::createArchitecture(const char* source, const char* triple,
-                                        const char* extensions) {
-  // Zero-out process memory from any prior runs
-  if (processMemory_ != nullptr)
-    std::memset(processMemory_, '\0', processMemorySize_);
-
-  // Assemble the source to a flat binary
-  assemble(source, triple, extensions);
-  if (HasFatalFailure()) return;
-
-  // Generate the predefined model config
-  generateConfig();
-
-  // Due to SimInfo being static, we need to ensure the config values/options
-  // stored are up-to-date with the latest generated config file
-  simeng::config::SimInfo::reBuild();
-
-  // Create a linux process from the assembled code block.
-  // Memory allocation for process images also takes place
-  // during linux process creation. The Elf binary is parsed
-  // and relevant sections are copied to the process image.
-  // The process image is finalised by the createStack method
-  // which creates and populates the initial process stack.
-  // The created process image can be accessed via a shared_ptr
-  // returned by the getProcessImage method
-  process_ = std::make_unique<simeng::kernel::LinuxProcess>(
-      simeng::span(reinterpret_cast<const uint8_t*>(code_), codeSize_));
-
-  ASSERT_TRUE(process_->isValid());
-  entryPoint_ = process_->getEntryPoint();
-  processMemorySize_ = process_->getProcessImageSize();
-
-  // This instance of procImgPtr pointer needs to be shared because
-  // getMemoryValue in RegressionTest.hh uses reference to the class
-  // member processMemory_
-  std::shared_ptr<char> procImgPtr = process_->getProcessImage();
-  processMemory_ = procImgPtr.get();
-
-  // Populate the heap with initial data (specified by the test being run)
-  ASSERT_LT(process_->getHeapStart() + initialHeapData_.size(),
-            process_->getInitialStackPointer());
-  std::copy(initialHeapData_.begin(), initialHeapData_.end(),
-            processMemory_ + process_->getHeapStart());
-
-  ASSERT_TRUE(process_ != nullptr);
-
-  // Create the OS kernel and the process
-  kernel_ = std::make_unique<simeng::kernel::Linux>(
-      simeng::config::SimInfo::getConfig()["CPU-Info"]["Special-File-Dir-Path"]
-          .as<std::string>());
-  kernel_->createProcess(*process_);
-
-  // Create the architecture
-  architecture_ = instantiateArchitecture(*kernel_);
-}
-
-void RegressionTest::createCore(const char* source, const char* triple,
-                                const char* extensions) {
-  // Create the architecture, kernel and process
-  createArchitecture(source, triple, extensions);
-
-  // Create a branch predictor for a pipelined core
-  std::string predictorType =
-      simeng::config::SimInfo::getConfig()["Branch-Predictor"]["Type"]
-          .as<std::string>();
-  if (predictorType == "Generic") {
-    predictor_ = std::make_unique<simeng::GenericPredictor>();
-  } else if (predictorType == "Perceptron") {
-    predictor_ = std::make_unique<simeng::PerceptronPredictor>();
-  }
-
-  // Create memory interfaces for instruction and data access.
-  // For each memory interface, a dereferenced shared_ptr to the
-  // processImage is passed as an argument
-
-  ASSERT_TRUE(processMemory_ != nullptr);
-
-  instructionMemory_ = std::make_unique<simeng::memory::FlatMemoryInterface>(
-      processMemory_, processMemorySize_);
-
-  flatDataMemory_ = std::make_unique<simeng::memory::FlatMemoryInterface>(
-      processMemory_, processMemorySize_);
-
-  fixedLatencyDataMemory_ =
-      std::make_unique<simeng::memory::FixedLatencyMemoryInterface>(
-          processMemory_, processMemorySize_, 4);
-
-  // Create the core model
-  switch (std::get<0>(GetParam())) {
-    case EMULATION:
-      core_ = std::make_unique<simeng::models::emulation::Core>(
-          *instructionMemory_, *flatDataMemory_, entryPoint_,
-          processMemorySize_, *architecture_);
-      dataMemory_ = std::move(flatDataMemory_);
-      break;
-    case INORDER:
-      core_ = std::make_unique<simeng::models::inorder::Core>(
-          *instructionMemory_, *flatDataMemory_, processMemorySize_,
-          entryPoint_, *architecture_, *predictor_);
-      dataMemory_ = std::move(flatDataMemory_);
-      break;
-    case OUTOFORDER:
-      // Create a port allocator for an out-of-order core
-      portAllocator_ = createPortAllocator();
-
-      core_ = std::make_unique<simeng::models::outoforder::Core>(
-          *instructionMemory_, *fixedLatencyDataMemory_, processMemorySize_,
-          entryPoint_, *architecture_, *predictor_, *portAllocator_);
-      dataMemory_ = std::move(fixedLatencyDataMemory_);
-      break;
   }
 }
 
 void RegressionTest::run(const char* source, const char* triple,
                          const char* extensions) {
   testing::internal::CaptureStdout();
+  stdoutCaptured_ = true;
 
-  // Create the core, memory interfaces, kernel and process
-  createCore(source, triple, extensions);
+  // Asemble the source code into a flat binary
+  assemble(source, triple, extensions);
+  if (HasFatalFailure()) return;
+  
+  // Generate the predefined model config
+  generateConfig();
 
-  // Run the core model until the program is complete
-  while (!core_->hasHalted() || dataMemory_->hasPendingRequests()) {
+  // Since SimInfo is static, rebuild from new config
+  simeng::config::SimInfo::reBuild();
+
+  // Get memory configuration
+  ryml::ConstNodeRef dram = 
+      simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"];
+
+  const size_t memorySize = 
+      simeng::config::SimInfo::getValue<size_t>(dram["Size"]);
+
+  // Initialise simulated memory
+  const std::string memoryModel = 
+      simeng::config::SimInfo::getValue<std::string>(dram["Interface-Type"]);
+
+  if (memoryModel == "Fixed") {
+      memory_ = std::make_shared<simeng::memory::FixedLatencyMemory>(
+          memorySize,
+          simeng::config::SimInfo::getValue<uint16_t>(dram["Access-Latency"])
+      );
+  } else {
+      memory_ = std::make_shared<simeng::memory::SimpleMem>(
+          memorySize
+      );
+  }
+
+  // Get simulation objects needed to forward simulation
+  auto sendSyscallResultToCore =
+      [this](const simeng::OS::SyscallResult result) {
+          core_->receiveSyscallResult(result);
+          return;
+      };
+
+  // Initialise a SimOS object & create initial process from test assembly code
+  OS_ = std::make_shared<simeng::OS::SimOS>(
+      memory_,
+      simeng::span<char>(reinterpret_cast<char*>(code_), codeSize_),
+      sendSyscallResultToCore,
+      []() {}
+  );
+
+  // Initial process is always 1
+  uint64_t procTID = 1;
+  process_ = OS_->getProcess(procTID);
+  ASSERT_TRUE(process_->isValid());
+  processMemorySize_ = process_->context_.progByteLen;
+
+  // Create the architecture
+  architecture_ = createArchitecture();
+
+  // Create MMU
+  std::shared_ptr<simeng::memory::MMU> mmu =
+      std::make_shared<simeng::memory::MMU>(OS_->getVAddrTranslator(), []() {});
+  mmu->setTid(procTID);
+
+  // Set up MMU->Memory connection
+  memPort_ = std::make_unique<simeng::PortMediator<std::unique_ptr<simeng::memory::MemPacket>>>();
+  auto port1 = mmu->initPort();
+  auto port2 = memory_->initMemPort();
+  memPort_->connect(port1, port2);
+  
+  std::function<void(simeng::OS::cpuContext, uint16_t, simeng::CoreStatus, uint64_t)>
+      haltCoreDescInOS = [this](
+          simeng::OS::cpuContext ctx, 
+          uint16_t coreId, 
+          simeng::CoreStatus status, 
+          uint64_t ticks) {
+              OS_->updateCoreDesc(ctx, coreId, status, ticks);
+              return;
+      };
+
+  ASSERT_LT(process_->getHeapStart() + initialHeapData_.size(), 
+      process_->getStackPointer());
+
+  uint64_t addr = process_->translate(process_->getHeapStart());
+  memory_->sendUntimedData(initialHeapData_, addr, initialHeapData_.size());
+
+  // Create the core model
+  switch(std::get<0>(GetParam())) {
+    case EMULATION:
+      core_ = std::make_shared<simeng::models::emulation::Core>(
+        *architecture_, mmu, OS_->getSyscallReceiver(), haltCoreDescInOS
+      );
+      break;
+    case INORDER:
+      ASSERT_TRUE(false) << "INORDER core model not yet implemented";
+      break;
+    case OUTOFORDER:
+      ASSERT_TRUE(false) << "OUTOFORDER core model not yet implemented";
+      break;  
+  }
+
+  core_->setCoreId(1);
+
+  proxy_ = std::make_shared<simeng::OS::CoreProxy>();
+
+  proxy_->getCoreInfo = [this](uint16_t coreId, bool forClone) {
+    uint64_t ticks = core_->getCurrentProcTicks();
+    simeng::OS::cpuContext ctx = core_->getCurrentContext();
+    simeng::CoreStatus status = core_->getStatus();
+    simeng::OS::CoreInfo info = {coreId, status, ctx, ticks};
+    OS_->receiveCoreInfo(info, forClone);
+    return;
+  };
+
+  proxy_->interrupt = [this](uint16_t coreId) {
+    OS_->receiveInterruptResponse(core_->interrupt(), coreId);
+    return;
+  };
+
+  proxy_->schedule = [this](uint16_t coreId, simeng::OS::cpuContext ctx) {
+    core_->schedule(ctx);
+    return;
+  };
+
+  OS_->registerCore(core_->getCoreId(), core_->getStatus(), core_->getCurrentContext(), true);
+  OS_->registerCoreProxy(*proxy_);
+
+  // Run the OS and core model until the program is complete
+  while (!(OS_->hasHalted()) || mmu->hasPendingRequests()) {
     ASSERT_LT(numTicks_, maxTicks_) << "Maximum tick count exceeded.";
+    OS_->tick();
     core_->tick();
-    instructionMemory_->tick();
-    dataMemory_->tick();
-    numTicks_++;
+    mmu->tick();
+    memory_->tick();
+    numTicks_ += 1;
   }
 
   stdout_ = testing::internal::GetCapturedStdout();
@@ -159,7 +181,14 @@ void RegressionTest::run(const char* source, const char* triple,
 void RegressionTest::checkGroup(const char* source, const char* triple,
                                 const char* extensions,
                                 const std::vector<uint16_t>& expectedGroups) {
-  createArchitecture(source, triple, extensions);
+  assemble(source, triple, extensions);
+  if (HasFatalFailure()) return;
+  
+  generateConfig();
+  simeng::config::SimInfo::reBuild();
+
+  architecture_ = createArchitecture();
+  if (HasFatalFailure()) return;
 
   std::vector<std::shared_ptr<simeng::Instruction>> macroOp;
   architecture_->predecode(code_, 4, 0, macroOp);

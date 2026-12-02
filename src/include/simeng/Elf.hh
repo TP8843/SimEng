@@ -63,8 +63,8 @@ struct Elf64_Phdr {
   std::vector<char> data = {};
 };
 
-#define EI_NIDENT 16
-#define EI_CLASS 4
+constexpr size_t EI_NIDENT = 16;
+constexpr size_t EI_CLASS = 4;
 
 /* ELF64 header structure */
 struct Elf64_Ehdr {
@@ -90,9 +90,9 @@ struct Elf_Binary {
     std::vector<Elf64_Phdr> loadable_phdrs;
 };
 
-#define PT_LOAD 1
-#define PT_DYNAMIC 2
-#define PT_INTERP 3
+constexpr uint32_t PT_LOAD = 1;
+constexpr uint32_t PT_DYNAMIC = 2;
+constexpr uint32_t PT_INTERP = 3;
 
 /** A processed Executable and Linkable Format (ELF) file. */
 class Elf {

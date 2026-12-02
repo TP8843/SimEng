@@ -1,6 +1,7 @@
 #include "RISCVRegressionTest.hh"
 
 #include "simeng/arch/riscv/Architecture.hh"
+#include "simeng/arch/riscv/OperandBypassMaps/AllToAllBypassMap.hh"
 #include "simeng/pipeline/BalancedPortAllocator.hh"
 
 using namespace simeng::arch::riscv;
@@ -49,9 +50,8 @@ void RISCVRegressionTest::generateConfig() const {
 }
 
 std::unique_ptr<simeng::arch::Architecture>
-RISCVRegressionTest::instantiateArchitecture(
-    simeng::kernel::Linux& kernel) const {
-  return std::make_unique<Architecture>(kernel);
+RISCVRegressionTest::createArchitecture() const {
+  return std::make_unique<Architecture>();
 }
 
 std::unique_ptr<simeng::pipeline::PortAllocator>
@@ -68,4 +68,9 @@ RISCVRegressionTest::createPortAllocator(ryml::ConstNodeRef config) const {
   }
   return std::make_unique<simeng::pipeline::BalancedPortAllocator>(
       portArrangement);
+}
+
+std::unique_ptr<simeng::OperandBypassMap>
+RISCVRegressionTest::createOperandBypassMap(ryml::ConstNodeRef config) const {
+  return std::make_unique<simeng::arch::riscv::AllToAllBypassMap>();
 }

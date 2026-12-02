@@ -37,9 +37,9 @@ TEST_P(SmokeTest, stack) {
     str w0, [sp, -4]
     str w1, [sp, -8]
   )");
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() - 4),
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() - 4),
             7u);
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getInitialStackPointer() - 8),
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer() - 8),
             42u);
 }
 
@@ -67,8 +67,9 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(std::make_tuple(EMULATION, "{}"),
                       std::make_tuple(INORDER, "{}"),
                       std::make_tuple(OUTOFORDER,
-                                      "{L1-Data-Memory: "
-                                      "{Interface-Type: Fixed}}")),
+                                      "{Memory-Hierarchy: "
+                                      "{DRAM: "
+                                      "{Interface-Type: Fixed, Access-Latency: 4}}}")),
     paramToString);
 
 }  // namespace
