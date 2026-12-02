@@ -150,7 +150,7 @@ class RegressionTest
   uint64_t numTicks_ = 0;
 
   /** The maximum number of ticks to run before aborting the test. */
-  uint64_t maxTicks_ = UINT64_MAX;
+  uint64_t maxTicks_ = 10'000'000;
 
   /** Pointer to be instantiated for the architecture. */
   std::unique_ptr<simeng::arch::Architecture> architecture_ = nullptr;

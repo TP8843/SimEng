@@ -1,10 +1,40 @@
 #include "AArch64RegressionTest.hh"
 
+#include "simeng/SpecialFileDirGen.hh"
 #include "simeng/arch/aarch64/Architecture.hh"
 #include "simeng/arch/aarch64/OperandBypassMaps/AllToAllBypassMap.hh"
 #include "simeng/pipeline/BalancedPortAllocator.hh"
 
 using namespace simeng::arch::aarch64;
+
+/** Generates the special files directory once per test process. */
+class SpecialFilesEnvironment : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    char tmpdir[] = "/tmp/simeng-aarch64-specialFiles-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpdir), nullptr) << "Failed to create temporary directory";
+    baseDir_ = tmpdir;
+  
+    AArch64RegressionTest::specialFilesDir_ = baseDir_ + "/specialFiles/";
+  
+    simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
+    simeng::config::SimInfo::addToConfig(
+      "{CPU-Info: {Special-File-Dir-Path: '" + 
+      AArch64RegressionTest::specialFilesDir_ + "'}}"
+    );
+    simeng::SpecialFileDirGen().GenerateSFDir();
+  }
+  void TearDown() override {
+    std::filesystem::remove_all(baseDir_);
+  }
+
+ private:
+   std::string baseDir_;
+};
+
+/** Registers special files environment to be used for AArch64 regression tests. */
+[[maybe_unused]] static ::testing::Environment* const specialFilesEnv =
+    ::testing::AddGlobalTestEnvironment(new SpecialFilesEnvironment);
 
 void AArch64RegressionTest::run(const char* source) {
   initialiseLLVM();
@@ -42,6 +72,11 @@ void AArch64RegressionTest::generateConfig() const {
   }
   simeng::config::SimInfo::addToConfig("{Core: {Simulation-Mode: " + mode +
                                        "}}");
+
+  // Point to existing special files directory
+  simeng::config::SimInfo::addToConfig(
+    "{CPU-Info: {Generate-Special-Dir: False, Special-File-Dir-Path: '" +
+    AArch64RegressionTest::specialFilesDir_ + "'}}");
 
   // Add the test specific config options
   simeng::config::SimInfo::addToConfig(std::get<1>(GetParam()));

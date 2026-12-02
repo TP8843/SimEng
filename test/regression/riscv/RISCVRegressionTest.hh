@@ -20,6 +20,7 @@
       DRAM:
         {
           Interface-Type: Flat,
+          Size: 4194304, # Memory allocation is slow, so make it smaller
         },
     },
   Ports:
@@ -113,6 +114,9 @@ inline std::string paramToString(
 
 /** The test fixture for all RISC-V regression tests. */
 class RISCVRegressionTest : public RegressionTest {
+public:
+  inline static std::string specialFilesDir_;
+  
  protected:
   virtual ~RISCVRegressionTest() {}
 

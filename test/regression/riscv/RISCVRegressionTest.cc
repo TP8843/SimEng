@@ -1,10 +1,40 @@
 #include "RISCVRegressionTest.hh"
 
+#include "simeng/SpecialFileDirGen.hh"
 #include "simeng/arch/riscv/Architecture.hh"
 #include "simeng/arch/riscv/OperandBypassMaps/AllToAllBypassMap.hh"
 #include "simeng/pipeline/BalancedPortAllocator.hh"
 
 using namespace simeng::arch::riscv;
+
+/** Generates the special files directory once per test process. */
+class SpecialFilesEnvironment : public ::testing::Environment {
+ public:
+  void SetUp() override {
+    char tmpdir[] = "/tmp/simeng-riscv-specialFiles-XXXXXX";
+    ASSERT_NE(mkdtemp(tmpdir), nullptr) << "Failed to create temporary directory";
+    baseDir_ = tmpdir;
+  
+    RISCVRegressionTest::specialFilesDir_ = baseDir_ + "/specialFiles/";
+  
+    simeng::config::SimInfo::generateDefault(simeng::config::ISA::RV64, true);
+    simeng::config::SimInfo::addToConfig(
+      "{CPU-Info: {Special-File-Dir-Path: '" + 
+      RISCVRegressionTest::specialFilesDir_ + "'}}"
+    );
+    simeng::SpecialFileDirGen().GenerateSFDir();
+  }
+  void TearDown() override {
+    std::filesystem::remove_all(baseDir_);
+  }
+
+ private:
+   std::string baseDir_;
+};
+
+/** Registers special files environment to be used for RISCV regression tests. */
+[[maybe_unused]] static ::testing::Environment* const specialFilesEnv =
+    ::testing::AddGlobalTestEnvironment(new SpecialFilesEnvironment);
 
 void RISCVRegressionTest::run(const char* source, bool compressed) {
   initialiseLLVM();
@@ -45,6 +75,12 @@ void RISCVRegressionTest::generateConfig() const {
   simeng::config::SimInfo::addToConfig("{Core: {Simulation-Mode: " + mode +
                                        "}}");
 
+  // Point to existing special files directory
+  simeng::config::SimInfo::addToConfig(
+    "{CPU-Info: {Generate-Special-Dir: False, Special-File-Dir-Path: '" +
+    RISCVRegressionTest::specialFilesDir_ + "'}}");
+
+  
   // Add the test specific config options
   simeng::config::SimInfo::addToConfig(std::get<1>(GetParam()));
 }

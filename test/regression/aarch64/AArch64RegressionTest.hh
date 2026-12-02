@@ -24,6 +24,7 @@
       DRAM:
         {
           Interface-Type: Flat,
+          Size: 4194304, # Memory allocation is slow, so make it smaller
         }
     },
   Ports:
@@ -223,6 +224,9 @@ inline std::vector<std::tuple<CoreType, std::string>> genCoreTypeSVLPairs(
 
 /** The test fixture for all AArch64 regression tests. */
 class AArch64RegressionTest : public RegressionTest {
+ public:
+   inline static std::string specialFilesDir_;
+   
  protected:
   virtual ~AArch64RegressionTest() {}
 
