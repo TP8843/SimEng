@@ -28,13 +28,16 @@ void RegressionTest::SetUp() {
 }
 
 void RegressionTest::TearDown() {
-  if (!programFinished_ && stdoutCaptured_) {
+  if (stdoutCaptured_) {
     std::cout << testing::internal::GetCapturedStdout();
   }
 }
 
 void RegressionTest::run(const char* source, const char* triple,
                          const char* extensions) {
+  programFinished_ = false;
+                           
+  // Capture stdout before running the test
   testing::internal::CaptureStdout();
   stdoutCaptured_ = true;
 
@@ -173,6 +176,7 @@ void RegressionTest::run(const char* source, const char* triple,
   }
 
   stdout_ = testing::internal::GetCapturedStdout();
+  stdoutCaptured_ = false;
   std::cout << stdout_;
 
   programFinished_ = true;
