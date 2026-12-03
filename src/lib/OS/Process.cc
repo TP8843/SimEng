@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
@@ -70,6 +71,8 @@ uint64_t Process::getEntryPoint() const {
 
 uint64_t Process::getStackPointer() const { return initStackPtr_; }
 
+// TODO: Remove requirement for Mmap-Size.
+// TODO: Use setupMemRegion to init memory in the same way as with loadElf.
 void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
   ryml::ConstNodeRef config = config::SimInfo::getConfig();
   uint64_t heapSize;
@@ -133,22 +136,18 @@ void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
 
   // Map initial heap region only.
   // mmap will allocate VMAs on demand and Pages are filled in as needed.
-  retAddr = memRegion_->mmapRegion(brk, mmapBase, 0,
+  retAddr = memRegion_->mmapRegion(brk, heapSize, 0,
                                    syscalls::mmap::flags::SIMENG_MAP_FIXED,
                                    HostFileMMap());
   uint64_t heapPhyAddr = OS_->requestPageFrames(heapSize);
   pageTable_->createMapping(retAddr, heapPhyAddr, heapSize);
 
-  // Map the stack
-  retAddr = memRegion_->mmapRegion(stackEnd, stackSize, 0,
-                                   syscalls::mmap::flags::SIMENG_MAP_FIXED,
-                                   HostFileMMap());
-  uint64_t stackPhyAddr = OS_->requestPageFrames(stackSize);
-  pageTable_->createMapping(retAddr, stackPhyAddr, stackSize);
+  // Write instructions to memory
   uint64_t taddr = pageTable_->translate(instrStart);
   sendToMem_(std::vector<char>(instructions.begin(), instructions.end()), taddr,
              instrStart, instructions.size());
 
+  mapStack(stackTop, stackSize);
   initStackPtr_ = createStack(stackTop);
 }
 
@@ -294,12 +293,14 @@ uint64_t Process::getBrkFromElf(Elf& elf) {
 }
 
 void Process::mapStack(uint64_t stack_top, uint64_t stack_size) {
+  // Reserve the whole stack in the address space.
+  // Pages are allocated lazily when the stack is accessed.
   memRegion_->mmapRegion(stack_top - stack_size, stack_size, 0,
                          syscalls::mmap::flags::SIMENG_MAP_FIXED,
                          HostFileMMap());
 
-  uint64_t paddr = OS_->requestPageFrames(stack_size);
-  pageTable_->createMapping(stack_top - stack_size, paddr, stack_size);
+  stackSize_ = stack_size;
+  stackRlim_ = {stack_size, stack_size};
 }
 
 template <>
@@ -558,8 +559,9 @@ uint64_t Process::createStack(uint64_t stackStart) {
       ptrCount++;
     }
   }
-  uint64_t paddr = pageTable_->translate(stackPointer);
-  sendToMem_(stringBytes, paddr, stackPointer, stringBytes.size());
+
+  // Virtual address of the string bytes
+  uint64_t stringVaddr = stackPointer;
 
   initialStackFrame.push_back(0);  // null terminator
 
@@ -591,8 +593,33 @@ uint64_t Process::createStack(uint64_t stackStart) {
   // Round the stack offset up to the nearest multiple of 16, as the stack
   // pointer must be aligned to a 16-byte interval on some architectures
   uint64_t stackOffset = alignToBoundary(stackFrameSize, 32);
-
+  
   stackPointer -= stackOffset;
+
+  // Map the initial stack frame in one go
+  uint64_t initStart = downAlign(stackPointer, PAGE_SIZE);
+  uint64_t initSize = stackStart - initStart;
+
+  if (stackSize_ == 0) {
+    std::cerr << "[SimEng:Process] mapStack must be called before createStack" << std::endl;
+    std::exit(1);
+  }
+
+  if (initSize > stackSize_) {
+    std::cerr << "[SimEng:Process] Initial stack (argv/envp/auxv) of "
+      << initSize << " bytes exceeds Stack-Size" << std::endl;
+    std::exit(1);
+  }
+
+  uint64_t paddr = OS_->requestPageFrames(initSize);
+  if (masks::faults::hasFault(pageTable_->createMapping(initStart, paddr, initSize))) {
+    std::cerr << "[SimEng:Process] Failed to map initial stack frame" << std::endl;
+    std::exit(1);
+  }
+
+  // Copy program arguments to process memory
+  paddr = pageTable_->translate(stringVaddr);
+  sendToMem_(stringBytes, paddr, stringVaddr, stringBytes.size());
 
   // Copy initial stack frame to process memory
   char* stackFrameBytes = reinterpret_cast<char*>(initialStackFrame.data());

@@ -143,10 +143,10 @@ class Process {
       return value;
     };
 
-    uint64_t stack_top = setupMemRegion<T>(getBrkFromElf(elf));
+    uint64_t stackTop = setupMemRegion<T>(getBrkFromElf(elf));
 
     loadElf(elf);
-    initStackPtr_ = createStack(stack_top);
+    initStackPtr_ = createStack(stackTop);
 
     // Initialise context
     initContext(initStackPtr_);
@@ -322,6 +322,9 @@ class Process {
   sendToMemory sendToMem_;
 
   uint64_t initStackPtr_ = 0;
+
+  /** The maximum size of the stack. */
+  uint64_t stackSize_ = 0;
 };
 
 }  // namespace OS
