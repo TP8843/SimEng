@@ -24,9 +24,10 @@ MemRegion::MemRegion(RemovePageTableMappingFn fn) : removePTMapping_(fn) {}
 
 MemRegion::MemRegion(uint64_t brk, uint64_t mmapBase, uint64_t mmapEnd,
                      uint64_t stackGuardAddr, uint64_t processImgSize,
-                     RemovePageTableMappingFn fn)
+                     RemovePageTableMappingFn fn, uint64_t heapReservedEnd)
     : brk_(brk),
       brkStart_(brk),
+      heapReservedEnd_(heapReservedEnd),
       mmapBase_(mmapBase),
       mmapEnd_(mmapEnd),
       stackGuardAddr_(stackGuardAddr),
@@ -79,10 +80,20 @@ uint64_t MemRegion::updateBrkRegion(uint64_t brk) {
     std::exit(1);
   }
 
-  if (isVmMapped(oldBrk, newBrk - oldBrk)) {
+  // brk can be moved freely inside the already 
+  // reserved and backed heap region
+  if (newBrk <= heapReservedEnd_) {
+    brk_ = brk;
     return brk_;
   }
-  mmapRegion(oldBrk, newBrk - oldBrk, 0, SIMENG_MAP_FIXED, HostFileMMap());
+
+  // Only map the region not already mapped
+  uint64_t mapStart = std::max(oldBrk, heapReservedEnd_);
+  if (isVmMapped(mapStart, newBrk - mapStart)) {
+    // Something else occupies the required region, return current brk
+    return brk_;
+  }
+  mmapRegion(mapStart, newBrk - mapStart, 0, SIMENG_MAP_FIXED, HostFileMMap());
   brk_ = brk;
 
   return brk_;

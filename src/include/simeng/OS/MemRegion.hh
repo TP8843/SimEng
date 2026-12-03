@@ -28,7 +28,7 @@ class MemRegion {
    * process. */
   MemRegion(uint64_t brk, uint64_t mmapBase, uint64_t mmapEnd,
             uint64_t stackGuardAddr, uint64_t processImgSize,
-            RemovePageTableMappingFn fn);
+            RemovePageTableMappingFn fn, uint64_t heapReservedEnd = 0);
 
   MemRegion(std::function<uint64_t(uint64_t, size_t)> unmapPageTable);
 
@@ -105,6 +105,9 @@ class MemRegion {
   uint64_t brk_;
 
   uint64_t brkStart_;
+
+  /** The end address of the initial heap reservation. */
+  uint64_t heapReservedEnd_;
 
   uint64_t mmapBase_;
 

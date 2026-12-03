@@ -92,7 +92,7 @@ VirtualMemoryArea::VirtualMemoryArea(VirtualMemoryArea* vma)
 
 bool VirtualMemoryArea::overlaps(uint64_t startAddr, size_t size) {
   uint64_t endAddr = startAddr + size;
-  return (endAddr >= vmStart_) && (startAddr < vmEnd_);
+  return (endAddr > vmStart_) && (startAddr < vmEnd_);
 }
 
 bool VirtualMemoryArea::contains(uint64_t startAddr, size_t size) {

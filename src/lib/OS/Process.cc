@@ -99,7 +99,7 @@ void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
     std::exit(1);
   }
 
-  // Mmap grows upwards towards higher addresses.
+  // Mmap grows downwards from mmapBase.
   uint64_t mmapBase = brk + heapSize + mmapSize;
   uint64_t stackGuardAddr = mmapBase;
 
@@ -119,8 +119,11 @@ void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
     }
     return value;
   };
+
+  // Preallocate initial heap region
   memRegion_ = std::make_shared<MemRegion>(brk, mmapBase, PAGE_SIZE,
-                                           stackGuardAddr, stackTop, unmapFn);
+                                           stackGuardAddr, stackTop, unmapFn,
+                                           brk+heapSize);
   // Map instructions
   uint64_t retAddr = memRegion_->mmapRegion(
       instrStart, instrSize, 0, syscalls::mmap::flags::SIMENG_MAP_FIXED,
@@ -128,12 +131,13 @@ void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
   uint64_t instrPhyAddr = OS_->requestPageFrames(instrSize);
   pageTable_->createMapping(retAddr, instrPhyAddr, instrSize);
 
-  // Map the heap to mmapBase
+  // Map initial heap region only.
+  // mmap will allocate VMAs on demand and Pages are filled in as needed.
   retAddr = memRegion_->mmapRegion(brk, mmapBase, 0,
                                    syscalls::mmap::flags::SIMENG_MAP_FIXED,
                                    HostFileMMap());
-  uint64_t heapPhyAddr = OS_->requestPageFrames(heapSize + mmapSize);
-  pageTable_->createMapping(retAddr, heapPhyAddr, heapSize + mmapSize);
+  uint64_t heapPhyAddr = OS_->requestPageFrames(heapSize);
+  pageTable_->createMapping(retAddr, heapPhyAddr, heapSize);
 
   // Map the stack
   retAddr = memRegion_->mmapRegion(stackEnd, stackSize, 0,
@@ -177,7 +181,7 @@ void Process::loadElf(Elf& elf) {
   }
   pageTable_->ignoreAddrRange(0, min_addr);
 
-  // UpAlign both bss and brk just do we can check if brk > bss
+  // UpAlign both bss and brk just so we can check if brk > bss
   // if brk > bss then this means some program header in the elf has
   // (p_filesz < p_memsz). This means the remaining portion of (brk - bss) has
   // to be mapped and zeroed out. This behavior is defined in the linux kernel
