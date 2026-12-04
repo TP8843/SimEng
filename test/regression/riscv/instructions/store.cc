@@ -21,9 +21,10 @@ TEST_P(InstStore, sb) {
       sb t6, 6(a0)
   )");
 
-  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 32);
-  EXPECT_EQ(getMemoryValue<uint32_t>(33), 0x0012AA56);
-  EXPECT_EQ(getMemoryValue<uint32_t>(37), 0x00005400);
+  const uint64_t heapStart = process_->getHeapStart();
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), heapStart);
+  EXPECT_EQ(getMemoryValue<uint32_t>(heapStart + 1), 0x0012AA56);
+  EXPECT_EQ(getMemoryValue<uint32_t>(heapStart + 5), 0x00005400);
 
   EXPECT_GROUP(R"(sb t6, 6(a0))", STORE_INT);
 }
@@ -48,10 +49,11 @@ TEST_P(InstStore, sh) {
       sh t6, 10(a0)
   )");
 
-  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 64);
-  EXPECT_EQ(getMemoryValue<uint32_t>(64), 0x1200AA78);
-  EXPECT_EQ(getMemoryValue<uint32_t>(69), 0x00015400);
-  EXPECT_EQ(getMemoryValue<uint32_t>(73), 0x0054AA00);
+  const uint64_t heapStart = process_->getHeapStart();
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), heapStart);
+  EXPECT_EQ(getMemoryValue<uint32_t>(heapStart), 0x1200AA78);
+  EXPECT_EQ(getMemoryValue<uint32_t>(heapStart + 5), 0x00015400);
+  EXPECT_EQ(getMemoryValue<uint32_t>(heapStart + 9), 0x0054AA00);
 
   EXPECT_GROUP(R"(sh t6, 10(a0))", STORE_INT);
 }
@@ -80,9 +82,10 @@ TEST_P(InstStore, sw) {
       sw t6, 0(sp)
   )");
 
-  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 64);
-  EXPECT_EQ(getMemoryValue<uint64_t>(64), 0xAAADBE000000AA78);
-  EXPECT_EQ(getMemoryValue<uint64_t>(69), 0x0087015400AAADBE);
+  const uint64_t heapStart = process_->getHeapStart();
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), heapStart);
+  EXPECT_EQ(getMemoryValue<uint64_t>(heapStart), 0xAAADBE000000AA78);
+  EXPECT_EQ(getMemoryValue<uint64_t>(heapStart + 5), 0x0087015400AAADBE);
   EXPECT_EQ(getMemoryValue<uint32_t>(process_->getStackPointer()),
             0x5400AA00);
 
@@ -112,9 +115,11 @@ TEST_P(InstStore, sd) {
       addi t6, t6, 1
       sd t6, 4(sp)
   )");
-  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 68);
-  EXPECT_EQ(getMemoryValue<uint64_t>(64), 0x0154000000AA5678);
-  EXPECT_EQ(getMemoryValue<uint64_t>(68), 0x8765000001540000);
+
+  const uint64_t heapStart = process_->getHeapStart();
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), heapStart + 4);
+  EXPECT_EQ(getMemoryValue<uint64_t>(heapStart), 0x0154000000AA5678);
+  EXPECT_EQ(getMemoryValue<uint64_t>(heapStart + 4), 0x8765000001540000);
   EXPECT_EQ(getMemoryValue<uint64_t>(process_->getStackPointer() + 4),
             0x000154000000AA01);
 

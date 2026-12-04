@@ -106,12 +106,13 @@ TEST_P(InstFloat, FSD) {
   EXPECT_EQ(getFPRegister<double>(2), -0.00032);
   EXPECT_EQ(getFPRegister<double>(3), 123456);
 
-  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 64);
+  const uint64_t heapStart = process_->getHeapStart();
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), heapStart);
 
-  EXPECT_EQ(getMemoryValue<double>(64), 123456);
-  EXPECT_EQ(getMemoryValue<double>(72), -0.00032);
-  EXPECT_EQ(getMemoryValue<double>(80), 123.456);
-  EXPECT_EQ(getMemoryValue<double>(88), 1.0);
+  EXPECT_EQ(getMemoryValue<double>(heapStart), 123456);
+  EXPECT_EQ(getMemoryValue<double>(heapStart + 8), -0.00032);
+  EXPECT_EQ(getMemoryValue<double>(heapStart + 16), 123.456);
+  EXPECT_EQ(getMemoryValue<double>(heapStart + 24), 1.0);
 
   EXPECT_GROUP(R"(fsd ft0, 24(a0))", STORE_FLOAT);
 }
@@ -147,12 +148,13 @@ TEST_P(InstFloat, FSW) {
   EXPECT_EQ(getFPRegister<float>(2), (float)-0.00032);
   EXPECT_EQ(getFPRegister<float>(3), (float)123456);
 
-  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 64);
+  const uint64_t heapStart = process_->getHeapStart();
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), heapStart);
 
-  EXPECT_EQ(getMemoryValue<float>(64), (float)123456);
-  EXPECT_EQ(getMemoryValue<float>(68), (float)-0.00032);
-  EXPECT_EQ(getMemoryValue<float>(72), (float)123.456);
-  EXPECT_EQ(getMemoryValue<float>(76), (float)1.0);
+  EXPECT_EQ(getMemoryValue<float>(heapStart), (float)123456);
+  EXPECT_EQ(getMemoryValue<float>(heapStart + 4), (float)-0.00032);
+  EXPECT_EQ(getMemoryValue<float>(heapStart + 8), (float)123.456);
+  EXPECT_EQ(getMemoryValue<float>(heapStart + 12), (float)1.0);
 
   EXPECT_GROUP(R"(fsw ft0, 12(a0))", STORE_FLOAT);
 }

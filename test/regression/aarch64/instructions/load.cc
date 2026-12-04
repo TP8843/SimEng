@@ -946,7 +946,7 @@ TEST_P(InstLoad, ldrxrow) {
     mov w9, 8
     mov w10, 2
     mov w11, -2
-    mov x6, 96
+    add x6, x0, #32
     ldr x1, [x0, w9, uxtw #0]
     ldr x2, [x0, w10, uxtw #3]
     ldr x3, [x0, w9, sxtw #0]
