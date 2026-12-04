@@ -65,28 +65,14 @@ uint64_t Process::getEntryPoint() const {
 
 uint64_t Process::getStackPointer() const { return initStackPtr_; }
 
-// TODO: Remove requirement for Mmap-Size.
-// TODO: Use setupMemRegion to init memory in the same way as with loadElf.
-void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
+void Process::loadInstructions(span<char>& instructions, uint64_t brk, size_t simMemSize) {
   ryml::ConstNodeRef config = config::SimInfo::getConfig();
   uint64_t heapSize;
   config["Process-Image"]["Heap-Size"] >> heapSize;
   heapSize = upAlign(heapSize, PAGE_SIZE);
-  uint64_t stackSize;
-  config["Process-Image"]["Stack-Size"] >> stackSize;
-  stackSize = upAlign(stackSize, PAGE_SIZE);
-  uint64_t mmapSize;
-  config["Process-Image"]["Mmap-Size"] >> mmapSize;
-  mmapSize = upAlign(mmapSize, PAGE_SIZE);
 
-  uint64_t instrStart = 0;
-  elfEntryPoint_ = instrStart;
-  uint64_t instrSize = upAlign(instrStart + instructions.size(), PAGE_SIZE);
-  uint64_t brk = instrSize;
-
-  // Check if the process image can fit inside the simulation memory.
-  size_t totalProcLayoutSize = instrSize + heapSize + stackSize + mmapSize;
-  if (totalProcLayoutSize > simMemSize) {
+  // Only code, heap and the initial stack page(s) are backup up front
+  if (brk + heapSize + PAGE_SIZE > simMemSize) {
     std::cerr
         << "[SimEng:Process] Size of the simulation memory is less than the "
            "size of a single process image. Please increase the "
@@ -96,53 +82,23 @@ void Process::loadInstructions(span<char>& instructions, size_t simMemSize) {
     std::exit(1);
   }
 
-  // Mmap grows downwards from mmapBase.
-  uint64_t mmapBase = brk + heapSize + mmapSize;
-  uint64_t stackGuardAddr = mmapBase;
+  elfEntryPoint_ = 0;
 
-  // Stack grows downwards towards lower addresses.
-  uint64_t stackEnd = stackGuardAddr + (10 * PAGE_SIZE);
-  uint64_t stackTop = stackEnd + stackSize;
+  // Load instructions to memory
+  memRegion_->mmapRegion(0, brk, 0, syscalls::mmap::flags::SIMENG_MAP_FIXED,
+                         HostFileMMap());
+  uint64_t instrPhyAddr = OS_->requestPageFrames(brk);
+  pageTable_->createMapping(0, instrPhyAddr, brk);
+  sendToMem_(std::vector<char>(instructions.begin(), instructions.end()),
+             pageTable_->translate(0), 0, instructions.size());
 
-  // Create the callback function which will be used by MemRegion to unmap
-  // page table mappings upon VMA deletes.
-  std::function<uint64_t(uint64_t, size_t)> unmapFn =
-      [this](uint64_t vaddr, size_t size) -> uint64_t {
-    uint64_t value = pageTable_->deleteMapping(vaddr, size);
-    if (value ==
-        (masks::faults::pagetable::FAULT | masks::faults::pagetable::UNMAP)) {
-      std::cerr << "[SimEng:Process] Mapping doesn't exist for vaddr: " << vaddr
-                << " and length: " << size << std::endl;
-    }
-    return value;
-  };
-
-  // Preallocate initial heap region
-  memRegion_ = std::make_shared<MemRegion>(brk, mmapBase, PAGE_SIZE,
-                                           stackGuardAddr, stackTop, unmapFn,
-                                           brk+heapSize);
-  // Map instructions
-  uint64_t retAddr = memRegion_->mmapRegion(
-      instrStart, instrSize, 0, syscalls::mmap::flags::SIMENG_MAP_FIXED,
-      HostFileMMap());
-  uint64_t instrPhyAddr = OS_->requestPageFrames(instrSize);
-  pageTable_->createMapping(retAddr, instrPhyAddr, instrSize);
-
-  // Map initial heap region only.
-  // mmap will allocate VMAs on demand and Pages are filled in as needed.
-  retAddr = memRegion_->mmapRegion(brk, heapSize, 0,
-                                   syscalls::mmap::flags::SIMENG_MAP_FIXED,
-                                   HostFileMMap());
+  // Premap heap to allow writing of initialHeapData_ for test fixtures
+  memRegion_->mmapRegion(brk, heapSize, 0,
+                         syscalls::mmap::flags::SIMENG_MAP_FIXED,
+                         HostFileMMap());
   uint64_t heapPhyAddr = OS_->requestPageFrames(heapSize);
-  pageTable_->createMapping(retAddr, heapPhyAddr, heapSize);
-
-  // Write instructions to memory
-  uint64_t taddr = pageTable_->translate(instrStart);
-  sendToMem_(std::vector<char>(instructions.begin(), instructions.end()), taddr,
-             instrStart, instructions.size());
-
-  mapStack(stackTop, stackSize);
-  initStackPtr_ = createStack(stackTop);
+  pageTable_->createMapping(brk, heapPhyAddr, heapSize);
+  memRegion_->setHeapReservedEnd(brk + heapSize);
 }
 
 void Process::loadElf(Elf& elf) {

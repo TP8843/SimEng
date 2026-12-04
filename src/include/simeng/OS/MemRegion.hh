@@ -58,6 +58,9 @@ class MemRegion {
   /** This method returns the size of the process image.*/
   uint64_t getProcessImgSize() const;
 
+  /** This method sets the end address of the initial heap reservation. */
+  void setHeapReservedEnd(uint64_t end);
+
   /** This method updates the heap pointer with a new value. */
   uint64_t updateBrkRegion(uint64_t newBrk);
 

@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "simeng/Elf.hh"
+#include "simeng/OS/Constants.hh"
 #include "simeng/OS/FileDesc.hh"
 #include "simeng/OS/MemRegion.hh"
 #include "simeng/OS/PageTable.hh"
@@ -175,7 +176,14 @@ class Process {
     path_ = SIMENG_SOURCE_DIR "/SimEngDefaultProgram";
     commandLine_.push_back(path_);
 
-    loadInstructions(instructions, simMemSize);
+    // Place code at 0, and start heap from the next page after the instructions
+    uint64_t brk = upAlign(instructions.size(), PAGE_SIZE);
+
+    // Use same address-space layout and (on-demand) stack as an ELF process
+    uint64_t stackTop = setupMemRegion<T>(brk);
+
+    loadInstructions(instructions, brk, simMemSize);
+    initStackPtr_ = createStack(stackTop);
 
     // initContext(stackPtr);
     initContext(initStackPtr_);
@@ -282,7 +290,7 @@ class Process {
 
   void loadElf(Elf& elf);
 
-  void loadInstructions(span<char>& instructions, size_t simMemSize);
+  void loadInstructions(span<char>& instructions, uint64_t brk, size_t simMemSize);
 
   uint64_t getBrkFromElf(Elf& elf);
 

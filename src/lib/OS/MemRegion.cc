@@ -48,6 +48,10 @@ uint64_t MemRegion::getMmapBase() const { return mmapBase_; }
 
 uint64_t MemRegion::getProcessImgSize() const { return addressSpaceSize_; }
 
+void MemRegion::setHeapReservedEnd(uint64_t end) {
+  heapReservedEnd_ = end;
+}
+
 uint64_t MemRegion::updateBrkRegion(uint64_t brk) {
   if (brk < brkStart_) {
     if (brk != 0) {
