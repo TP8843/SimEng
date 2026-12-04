@@ -12,6 +12,9 @@ target_link_libraries(regression-test-base gtest_main)
 # Add LLVM includes
 target_include_directories(regression-test-base PUBLIC ${LLVM_INCLUDE_DIRS})
 
+# Link to gmock
+target_link_libraries(regression-test-base gmock_main)
+
 # Link to LLVM libraries
 llvm_map_components_to_libnames(LLVM_LIBS aarch64asmparser riscvasmparser object)
 target_link_libraries(regression-test-base ${LLVM_LIBS})
