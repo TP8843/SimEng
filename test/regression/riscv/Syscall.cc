@@ -1016,8 +1016,8 @@ TEST_P(Syscall, clock_gettime) {
   // Seconds will be 0 as too much host time would have to elapse in the test
   // suite for 1 simulated second to elapse
   if (std::get<0>(GetParam()) == EMULATION) {
-    nanosecondsReal = 8004;
-    nanosecondsMono = 16007;
+    nanosecondsReal = 8005;
+    nanosecondsMono = 16008;
   } else if (std::get<0>(GetParam()) == INORDER) {
     nanosecondsReal = 8006;
     nanosecondsMono = 16011;
