@@ -360,7 +360,7 @@ TEST_F(AArch64ExceptionHandlerTest, printException) {
   // Their successful handling is tested in /test/regression/aarch64/Exception.cc
   const std::vector<std::pair<InstructionException, std::string>> cases = {
       {InstructionException::None, "unknown (id: 0)"},
-      {InstructionException::EncodingUnallocated, "illegal instruction"},
+      {InstructionException::EncodingUnallocated, "unallocated instruction encoding"},
       {InstructionException::ExecutionNotYetImplemented,
        "execution not-yet-implemented"},
       {InstructionException::MisalignedPC, "misaligned program counter"},
