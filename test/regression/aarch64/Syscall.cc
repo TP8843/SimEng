@@ -588,8 +588,8 @@ TEST_P(Syscall, filenotfound) {
     svc #0
   )");
 
-  // Check return value is -1
-  EXPECT_EQ(getGeneralRegister<int64_t>(0), -1);
+  // Check return value is -2 (ENOENT)
+  EXPECT_EQ(getGeneralRegister<int64_t>(0), -2);
 }
 
 // Test that readlinkat works for supported cases
@@ -909,6 +909,20 @@ TEST_P(Syscall, fstat) {
   EXPECT_EQ(getMemoryValue<uint32_t>(process_->getHeapStart() + 124), 0ull);
 }
 
+TEST_P(Syscall, exit) {
+  RUN_AARCH64(R"(
+    # exit(1)
+    mov x0, #1
+    mov x8, #93
+    svc #0
+  )");
+  // Set reference for stdout
+  std::string str =
+      "[SimEng:SyscallHandler:1] Received exit syscall on Thread 1. "
+      "Terminating with exit code 1";
+  EXPECT_EQ(stdout_.substr(0, str.size()), str);
+}
+
 TEST_P(Syscall, exit_group) {
   RUN_AARCH64(R"(
     # exit_group(1)
@@ -918,8 +932,8 @@ TEST_P(Syscall, exit_group) {
   )");
   // Set reference for stdout
   std::string str =
-      "\n[SimEng:ExceptionHandler] Received exit_group syscall: terminating "
-      "with exit code 1";
+      "[SimEng:SyscallHandler:1] Received exit_group syscall "
+      "on Thread Group 1. Terminating with exit code 1";
   EXPECT_EQ(stdout_.substr(0, str.size()), str);
 }
 
@@ -939,7 +953,7 @@ TEST_P(Syscall, set_tid_address) {
     svc #0
     mov x21, x0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(21), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(21), 1);
 }
 
 // TODO: write futex test
@@ -1268,7 +1282,7 @@ TEST_P(Syscall, gettid) {
     mov x8, #178
     svc #0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(0), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(0), 1);
 }
 
 TEST_P(Syscall, getpid) {
@@ -1277,7 +1291,7 @@ TEST_P(Syscall, getpid) {
     mov x8, #172
     svc #0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(0), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(0), 1);
 }
 
 TEST_P(Syscall, getuid) {
@@ -1350,21 +1364,23 @@ TEST_P(Syscall, munmap) {
     svc #0
     mov x9, x0
 
-    # munmap(addr=mmapStart_, length=65536, prot=3, flags=34, fd=-1, offset=0)
+    # munmap(addr=mmapStart_ - pageSize, length=65536, prot=3, flags=34, fd=-1, offset=0)
     mov x0, x9
     mov x1, #65536
     mov x8, #215
     svc #0
     mov x10, x0
 
-    # munmap(addr=mmapStart_, length=65536, prot=3, flags=34, fd=-1, offset=0)
+    # munmap(addr=mmapStart_ - pageSize, length=65536, prot=3, flags=34, fd=-1, offset=0)
     mov x0, x9
     mov x1, #65536
     mov x8, #215
     svc #0
     mov x11, x0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(9), process_->getMmapStart());
+  uint64_t mmapStart = process_->getMmapStart();
+  uint64_t pageSize = process_->getPageSize();
+  EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize);
   EXPECT_EQ(getGeneralRegister<int64_t>(10), 0);
   EXPECT_EQ(getGeneralRegister<int64_t>(11), 0);
 
@@ -1381,14 +1397,16 @@ TEST_P(Syscall, munmap) {
     svc #0
     mov x9, x0
 
-    # munmap(addr=mmapStart_, length=65536, prot=3, flags=34, fd=-1, offset=0)
+    # aligned request to munmap
+    # munmap(addr=mmapStart_ - pageSize, length=65536, prot=3, flags=34, fd=-1, offset=0)
     mov x0, x9
     mov x1, #65536
     mov x8, #215
     svc #0
     mov x10, x0
 
-    # munmap(addr=mmapStart_, length=65536, prot=3, flags=34, fd=-1, offset=0)
+    # unaligned request to munmap
+    # munmap(addr=mmapStart_ - pageSize + 1024, length=65536, prot=3, flags=34, fd=-1, offset=0)
     add x9, x9, #1024
     mov x0, x9
     mov x1, #65536
@@ -1396,8 +1414,10 @@ TEST_P(Syscall, munmap) {
     svc #0
     mov x11, x0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(9), process_->getMmapStart() + 1024);
-  EXPECT_EQ(getGeneralRegister<int64_t>(10), -1);
+  mmapStart = process_->getMmapStart();
+  pageSize = process_->getPageSize();
+  EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize + 1024);
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), 0);
   EXPECT_EQ(getGeneralRegister<int64_t>(11), -1);
 }
 
@@ -1437,9 +1457,11 @@ TEST_P(Syscall, mmap) {
     svc #0
     mov x11, x0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(9), process_->getMmapStart());
-  EXPECT_EQ(getGeneralRegister<int64_t>(10), process_->getMmapStart() + 65536);
-  EXPECT_EQ(getGeneralRegister<int64_t>(11), process_->getMmapStart() + 69632);
+  uint64_t mmapStart = process_->getMmapStart();
+  uint64_t pageSize = process_->getPageSize();
+  EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), mmapStart - 2*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(11), mmapStart - 3*pageSize);
 
   // Test for mmap allocation between two previous allocations
   RUN_AARCH64(R"(
@@ -1485,10 +1507,11 @@ TEST_P(Syscall, mmap) {
     svc #0
     mov x12, x0
 
-    # Allocate a region larger than the new empty space
-    # mmap(addr=NULL, length=16384, prot=3, flags=34, fd=-1, offset=0)
+    # Allocate a region larger than the new empty space (larger than a page)
+    # mmap(addr=NULL, length=65537, prot=3, flags=34, fd=-1, offset=0)
     mov x0, #0
-    mov x1, #16384
+    movz x1, #1, LSL #16
+    movk x1, #1
     mov x2, #3
     mov x3, #34
     mov x4, #-1
@@ -1497,7 +1520,7 @@ TEST_P(Syscall, mmap) {
     svc #0
     mov x13, x0
 
-    # Two allocations whose combined length equals the new empty space
+    # Allocation less than a page (to fit in space left by second allocation)
     # mmap(addr=NULL, length=4096, prot=3, flags=34, fd=-1, offset=0)
     mov x0, #0
     mov x1, #4096
@@ -1520,13 +1543,15 @@ TEST_P(Syscall, mmap) {
     svc #0
     mov x15, x0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(9), process_->getMmapStart());
-  EXPECT_EQ(getGeneralRegister<int64_t>(10), process_->getMmapStart() + 4096);
-  EXPECT_EQ(getGeneralRegister<int64_t>(11), process_->getMmapStart() + 16384);
+  mmapStart = process_->getMmapStart();
+  pageSize = process_->getPageSize();
+  EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), mmapStart - 2*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(11), mmapStart - 3*pageSize);
   EXPECT_EQ(getGeneralRegister<int64_t>(12), 0);
-  EXPECT_EQ(getGeneralRegister<int64_t>(13), process_->getMmapStart() + 20480);
-  EXPECT_EQ(getGeneralRegister<int64_t>(14), process_->getMmapStart() + 4096);
-  EXPECT_EQ(getGeneralRegister<int64_t>(15), process_->getMmapStart() + 8192);
+  EXPECT_EQ(getGeneralRegister<int64_t>(13), mmapStart - 5*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(14), mmapStart - 2*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(15), mmapStart - 6*pageSize);
 }
 
 TEST_P(Syscall, getrandom) {
