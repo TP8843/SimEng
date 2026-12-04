@@ -1,6 +1,7 @@
 #include "simeng/OS/SyscallHandler.hh"
 
 #include <signal.h>
+#include <cerrno>
 
 #ifdef __MACH__
 #include <sys/mount.h>
@@ -146,7 +147,7 @@ void SyscallHandler::handleSyscall() {
       return readStringThen(
           filename, filenamePtr, PATH_MAX_LEN, [=](auto length) {
             // Invoke the kernel
-            OS::statfs statFsOut;
+            OS::statfs statFsOut{};
             uint64_t retval =
                 statfsLocal(std::string(filename, length), statFsOut);
             ProcessStateChange stateChange = {
@@ -496,7 +497,7 @@ void SyscallHandler::handleSyscall() {
       return readStringThen(
           filename, filenamePtr, PATH_MAX_LEN, [=](auto length) {
             // Invoke the kernel
-            OS::stat statOut;
+            OS::stat statOut{};
             // for (int i = 0; i < PATH_MAX_LEN; i++)
             //   std::cerr << std::hex << unsigned(filename[i]) << std::dec <<
             //   ",";
@@ -516,7 +517,7 @@ void SyscallHandler::handleSyscall() {
       int64_t fd = currentInfo_.registerArguments[0].get<int64_t>();
       uint64_t statbufPtr = currentInfo_.registerArguments[1].get<uint64_t>();
 
-      OS::stat statOut;
+      OS::stat statOut{};
       stateChange = {
           ChangeType::REPLACEMENT, {currentInfo_.ret}, {fstat(fd, statOut)}};
       stateChange.memoryAddresses.push_back({statbufPtr, sizeof(statOut)});
