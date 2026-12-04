@@ -50,13 +50,7 @@ uint64_t Process::getMmapStart() const { return memRegion_->getMmapBase(); }
 uint64_t Process::getPageSize() const { return PAGE_SIZE; }
 
 std::string Process::getPath() const {
-  if (isDynamic_) {
-    ryml::ConstNodeRef config = config::SimInfo::getConfig();
-    std::string intrpPath;
-    config["Interpreter"]["Path"] >> intrpPath;
-    return intrpPath;
-  }
-  return commandLine_[0];
+  return path_;
 }
 
 bool Process::isValid() const { return isValid_; }

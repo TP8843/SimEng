@@ -13,6 +13,7 @@
 #include "simeng/OS/PageTable.hh"
 #include "simeng/SpecialFileDirGen.hh"
 #include "simeng/config/SimInfo.hh"
+#include "simeng/version.hh"
 
 namespace simeng {
 
@@ -128,8 +129,20 @@ class Process {
   template <class T>
   void init(const std::vector<std::string>& commandLine, size_t simMemSize) {
     commandLine_ = commandLine;
-    // Parse the Elf file.
+    
     assert(commandLine.size() > 0);
+
+    // Resolve canonical path to executable
+    std::error_code ec;
+    std::string realPath = std::filesystem::canonical(commandLine[0], ec).string();
+    if (ec) {
+      std::cerr << "[SimEng:Process] Cannot resolve executable path '"
+                << commandLine[0] << "': " << ec.message() << std::endl;
+      std::exit(1);
+    }
+    path_ = realPath;
+
+    // Parse the Elf file.
     Elf elf(commandLine[0]);
 
     std::function<uint64_t(uint64_t, size_t)> unmapFn =
@@ -158,8 +171,9 @@ class Process {
 
   template <class T>
   void init(span<char> instructions, size_t simMemSize) {
-    // Parse the Elf file.
-    commandLine_.push_back("\0");
+    // Use the default program for raw instructions.
+    path_ = SIMENG_SOURCE_DIR "/SimEngDefaultProgram";
+    commandLine_.push_back(path_);
 
     loadInstructions(instructions, simMemSize);
 
@@ -284,6 +298,9 @@ class Process {
   uint64_t elfEntryPoint_ = 0;
 
   uint64_t interpEntryPoint_ = 0;
+
+  /** Absolute path to the process */
+  std::string path_;
 
   /** Program header table virtual address */
   uint64_t progHeaderTableAddress_ = 0;
