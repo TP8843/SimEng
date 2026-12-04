@@ -31,7 +31,8 @@ TEST_P(Exception, encoding_unallocated) {
     br x20
   )");
   const char err[] =
-      "\n[SimEng:ExceptionHandler:1] Encountered unallocated instruction encoding exception";
+      "\n[SimEng:ExceptionHandler:1] Encountered unallocated instruction "
+      "encoding exception";
   EXPECT_EQ(stdout_.substr(0, strlen(err)), err);
 }
 
