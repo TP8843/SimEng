@@ -7147,7 +7147,7 @@ TEST_P(InstSve, st1b_scatter) {
     ld1d {z5.d}, p1/z, [x0, x2, lsl #3]
 
     st1b {z4.d}, p0, [sp, z0.d]
-    st1b {z5.d}, p1, [x1, z1.d]
+    st1b {z5.d}, p1, [x0, z1.d]
   )");
 
   for (uint64_t i = 0; i < VL / 64; i++) {
@@ -7157,7 +7157,7 @@ TEST_P(InstSve, st1b_scatter) {
   }
 
   for (uint64_t i = 0; i < VL / 128; i++) {
-    EXPECT_EQ(getMemoryValue<uint8_t>(i), src[(8 * (i + 1)) % 16]);
+    EXPECT_EQ(getMemoryValue<uint8_t>(process_->getHeapStart() + i), src[(8 * (i + 1)) % 16]);
   }
 }
 
