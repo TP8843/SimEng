@@ -599,17 +599,19 @@ void SimOS::terminateThread(uint64_t tid) {
     return;
   }
   // If clear_chilt_tid is non-zero then write 0 to this address
-  uint64_t addr = handleVAddrTranslation(proc->second->clearChildTid_, tid);
-  if (!masks::faults::hasFault(addr)) {
-    std::unique_ptr<simeng::memory::MemPacket> request =
-        simeng::memory::MemPacket::createWriteRequest(addr, 4, 0, 0, 0,
-                                                      {0, 0, 0, 0});
-    request->paddr_ = addr;
-    memPort_->send(std::move(request));
+  if (proc->second->clearChildTid_ != 0) {
+    uint64_t addr = handleVAddrTranslation(proc->second->clearChildTid_, tid);
+    if (!masks::faults::hasFault(addr)) {
+      std::unique_ptr<simeng::memory::MemPacket> request =
+        simeng::memory::MemPacket::createWriteRequest(
+          proc->second->clearChildTid_, 4, 0, 0, 0, {0, 0, 0, 0});
+      request->paddr_ = addr;
+      memPort_->send(std::move(request));
 
-    // TODO: When `futex` has been implemented, perform
-    syscallHandler_->futex(
-        addr, syscalls::futex::futexop::SIMENG_FUTEX_WAKE_PRIVATE, 1, tid);
+      // TODO: When `futex` has been implemented, perform
+      syscallHandler_->futex(
+          addr, syscalls::futex::futexop::SIMENG_FUTEX_WAKE_PRIVATE, 1, tid);
+    }
   }
   // Set status to complete so it can be removed from the relevant queue in
   // tick()
@@ -625,19 +627,20 @@ void SimOS::terminateThreadGroup(uint64_t tgid) {
   while (proc != processes_.end()) {
     if (proc->second->getTGID() == tgid) {
       // If clear_chilt_tid is non-zero then write 0 to this address
-      uint64_t addr = handleVAddrTranslation(proc->second->clearChildTid_,
-                                             proc->second->getTID());
-      if (!masks::faults::hasFault(addr)) {
-        std::unique_ptr<simeng::memory::MemPacket> request =
-            simeng::memory::MemPacket::createWriteRequest(addr, 4, 0, 0, 0,
-                                                          {0, 0, 0, 0});
-        request->paddr_ = addr;
-        memPort_->send(std::move(request));
+      if (proc->second->clearChildTid_ != 0) {
+        uint64_t addr = handleVAddrTranslation(proc->second->clearChildTid_,
+                                               proc->second->getTID());
+        if (!masks::faults::hasFault(addr)) {
+          std::unique_ptr<simeng::memory::MemPacket> request =
+            simeng::memory::MemPacket::createWriteRequest(
+              proc->second->clearChildTid_, 4, 0, 0, 0, {0, 0, 0, 0});
+          request->paddr_ = addr;
+          memPort_->send(std::move(request));
 
-        syscallHandler_->futex(
-            addr, syscalls::futex::futexop::SIMENG_FUTEX_WAKE_PRIVATE, 1,
-            proc->second->getTID());
-        // futex(clear_child_tid, FUTEX_WAKE, 1, NULL, NULL, 0);
+          syscallHandler_->futex(
+              addr, syscalls::futex::futexop::SIMENG_FUTEX_WAKE_PRIVATE, 1,
+              proc->second->getTID());
+        }
       }
       // Set status to complete so it can be removed from the relevant queue
       // in tick()
