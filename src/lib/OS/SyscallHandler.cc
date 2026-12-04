@@ -927,20 +927,8 @@ void SyscallHandler::handleSyscall() {
       int fd = currentInfo_.registerArguments[4].get<int>();
       off_t offset = currentInfo_.registerArguments[5].get<off_t>();
 
-      uint64_t result = mmap(addr, length, prot, flags, fd, offset);
-      // if ((result <= 0xffffdfebf11c) &&
-      //     (0xffffdfebf11c <= (result + length + 4096)))
-      // std::cerr << "mmap: " << std::hex << result << std::dec << ":" <<
-      // std::hex
-      //           << result + length << std::dec << " with fd " << fd
-      //           << std::endl;
-      if (result <= 0) {
-        stateChange = {ChangeType::REPLACEMENT,
-                       {currentInfo_.ret},
-                       {static_cast<int64_t>(-1)}};
-      } else {
-        stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {result}};
-      }
+      int64_t result = mmap(addr, length, prot, flags, fd, offset);
+      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {result}};
       break;
     }
     case 226: {  // mprotect
@@ -1665,8 +1653,18 @@ int64_t SyscallHandler::mmap(uint64_t addr, size_t length, int prot, int flags,
     }
     hostfile = OS_->hfmmap_->mapfd(entry.getFd(), length, offset);
   }
-  uint64_t ret =
+  int64_t ret =
       process->getMemRegion()->mmapRegion(addr, length, prot, flags, hostfile);
+
+  // Check that the address return is not <= 0
+  // If it is, then the request was not fulfilled
+  if (ret <= 0) {
+    std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
+              << "] No memory available for mmap request" << std::endl;
+    // Return ENOMEM
+    return -ENOMEM;
+  }
+
   return ret;
 }
 

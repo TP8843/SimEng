@@ -189,6 +189,10 @@ uint64_t MemRegion::addVma(VMA vma, uint64_t startAddr) {
        pre-existing VMAs, even though there is still ample space available in
        the mmap address region.
     */
+
+    // If there is no space, then return a failure value
+    if (itr->vmStart_ < mmapEnd_ + size) return 0;
+    
     startAddr = itr->vmStart_ - size;
     space = startAddr - mmapEnd_;
     if (startAddr < mmapEnd_) {

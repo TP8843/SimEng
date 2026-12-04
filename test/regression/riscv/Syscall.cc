@@ -1571,6 +1571,23 @@ TEST_P(Syscall, mmap) {
   EXPECT_EQ(getGeneralRegister<int64_t>(31), mmapStart - 6*pageSize);
 }
 
+TEST_P(Syscall, mmap_full) {
+  // Allocate too many pages for memory space
+  RUN_RISCV(R"(
+    # mmap(addr=NULL, length=1 << 48, prot=3, flags=34, fd=-1, offset=0)
+    li a0, 0
+    li a1, 1
+    slli a1, a1, 48
+    li a2, 3
+    li a3, 34
+    li a4, -1
+    li a5, 0
+    li a7, 222
+    ecall
+  )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), -ENOMEM);
+}
+
 TEST_P(Syscall, getrandom) {
   initialHeapData_.resize(24);
   memset(initialHeapData_.data(), -1, 16);

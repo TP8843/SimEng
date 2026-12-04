@@ -4,6 +4,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <string>
@@ -1552,6 +1553,22 @@ TEST_P(Syscall, mmap) {
   EXPECT_EQ(getGeneralRegister<int64_t>(13), mmapStart - 5*pageSize);
   EXPECT_EQ(getGeneralRegister<int64_t>(14), mmapStart - 2*pageSize);
   EXPECT_EQ(getGeneralRegister<int64_t>(15), mmapStart - 6*pageSize);
+}
+
+TEST_P(Syscall, mmap_full) {
+  // Allocate too many pages for memory space
+  RUN_AARCH64(R"(
+    # mmap(addr=NULL, length=1 << 48, prot=3, flags=34, fd=-1, offset=0)
+    mov x0, #0
+    movz x1, #1, LSL #48
+    mov x2, #3
+    mov x3, #34
+    mov x4, #-1
+    mov x5, #0
+    mov x8, #222
+    svc #0
+  )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(0), -ENOMEM);
 }
 
 TEST_P(Syscall, getrandom) {
