@@ -1066,8 +1066,7 @@ TEST_P(Syscall, sched_setaffinity) {
   EXPECT_EQ(getGeneralRegister<int64_t>(24), 0);
 }
 
-// TODO: tests only test errored instances of using sched_getaffinity due to
-// omitted functionality. Redo test once functionality is implemented
+// TODO: add more detailed tests for sched_getaffinity
 TEST_P(Syscall, sched_getaffinity) {
   RUN_AARCH64(R"(
     # schedGetAffinity(pid=0, cpusetsize=0, mask=0)
@@ -1095,8 +1094,8 @@ TEST_P(Syscall, sched_getaffinity) {
     mov x23, x0
     )");
   EXPECT_EQ(getGeneralRegister<int64_t>(21), -1);
-  EXPECT_EQ(getGeneralRegister<int64_t>(22), -1);
-  EXPECT_EQ(getGeneralRegister<int64_t>(23), 1);
+  EXPECT_EQ(getGeneralRegister<int64_t>(22), 8);
+  EXPECT_EQ(getGeneralRegister<int64_t>(23), 8);
 }
 
 // TODO: write tgkill test
