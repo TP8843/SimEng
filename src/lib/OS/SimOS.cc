@@ -598,7 +598,7 @@ void SimOS::terminateThread(uint64_t tid) {
     // If process with TID doesn't exist, return early
     return;
   }
-  // If clear_chilt_tid is non-zero then write 0 to this address
+  // If clear_child_tid is non-zero then write 0 to this address
   if (proc->second->clearChildTid_ != 0) {
     uint64_t addr = handleVAddrTranslation(proc->second->clearChildTid_, tid);
     if (!masks::faults::hasFault(addr)) {
@@ -626,7 +626,7 @@ void SimOS::terminateThreadGroup(uint64_t tgid) {
   auto proc = processes_.begin();
   while (proc != processes_.end()) {
     if (proc->second->getTGID() == tgid) {
-      // If clear_chilt_tid is non-zero then write 0 to this address
+      // If clear_child_tid is non-zero then write 0 to this address
       if (proc->second->clearChildTid_ != 0) {
         uint64_t addr = handleVAddrTranslation(proc->second->clearChildTid_,
                                                proc->second->getTID());
