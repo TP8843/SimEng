@@ -825,7 +825,7 @@ TEST_P(Syscall, newfstatat) {
   EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 112),
             statbufRef.st_ctim.tv_nsec);
 #endif
-  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getHeapStart() + 116), 0ull);
+  EXPECT_EQ(getMemoryValue<uint32_t>(process_->getHeapStart() + 120), 0ull);
   EXPECT_EQ(getMemoryValue<uint32_t>(process_->getHeapStart() + 124), 0ull);
 }
 
