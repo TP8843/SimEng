@@ -22,7 +22,7 @@ Core::Core(arch::Architecture& isa, std::shared_ptr<memory::MMU> mmu,
       updateCoreDescInOS_(updateCoreDescInOS) {
   // Get cache line width from config
   cacheLineWidth_ = config::SimInfo::getValue<uint64_t>(
-      config::SimInfo::getConfig()["Memory-Hierarchy"]["Cache-Line_Width"]);
+      config::SimInfo::getConfig()["Memory-Hierarchy"]["Cache-Line-Width"]);
         
   // Create exception handler based on chosen architecture
   exceptionHandlerFactory(config::SimInfo::getISA());
