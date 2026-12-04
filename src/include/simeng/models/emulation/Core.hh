@@ -89,6 +89,18 @@ class Core : public simeng::Core {
   /** Process the active exception. */
   void processException();
 
+  /** Request FETCH_SIZE bytes at pc_, splitting at cache line boundaries. */
+  void requestFetch() {
+    uint64_t toLineEnd = cacheLineWidth_ - (pc_ % cacheLineWidth_);
+    uint16_t first = std::min<uint64_t>(FETCH_SIZE, toLineEnd);
+
+    mmu_->requestInstrRead({pc_, first});
+    if (first < FETCH_SIZE) {
+      mmu_->requestInstrRead({pc_ + first, uint16_t(FETCH_SIZE - first)});
+    }
+    waitingOnRead_ = true;
+  }
+
   /** Try to hand `uop`'s reads/writes to the MMU. Returns true if accepted. */
   bool issueRead(const std::shared_ptr<Instruction>& uop);
   bool issueWrite(const std::shared_ptr<Instruction>& uop);
@@ -199,6 +211,9 @@ class Core : public simeng::Core {
   /** The front uop's read/write request must be reissued. */
   bool readRequestPending_ = false;
   bool writeRequestPending_ = false;
+
+  /** Track cache line width for unaligned instruction fetches. */
+  uint64_t cacheLineWidth_ = 0;
 };
 
 }  // namespace emulation

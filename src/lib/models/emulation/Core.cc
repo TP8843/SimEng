@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "simeng/Core.hh"
+#include "simeng/memory/MemRequests.hh"
 
 namespace simeng {
 namespace models {
@@ -19,6 +20,10 @@ Core::Core(arch::Architecture& isa, std::shared_ptr<memory::MMU> mmu,
       architecturalRegisterFileSet_(registerFileSet_),
       handleSyscall_(handleSyscall),
       updateCoreDescInOS_(updateCoreDescInOS) {
+  // Get cache line width from config
+  cacheLineWidth_ = config::SimInfo::getValue<uint64_t>(
+      config::SimInfo::getConfig()["Memory-Hierarchy"]["Cache-Line_Width"]);
+        
   // Create exception handler based on chosen architecture
   exceptionHandlerFactory(config::SimInfo::getISA());
 }
@@ -149,34 +154,41 @@ void Core::tick() {
     // If no instruction has been fetched, fetch it
     if (fetched.size() == 0) {
       if (!waitingOnRead_) {
-        mmu_->requestInstrRead({pc_, FETCH_SIZE});
-        waitingOnRead_ = true;
+        requestFetch();
       }
-      return;
-    }
-    size_t fetchIndex;
-    for (fetchIndex = 0; fetchIndex < fetched.size(); fetchIndex++) {
-      if (fetched[fetchIndex].target.vaddr == pc_) {
-        break;
-      }
-    }
-    if (fetchIndex == fetched.size()) {
-      // Need to wait for fetched instructions
-      mmu_->clearCompletedIntrReads();
       return;
     }
 
-    const auto& instructionBytes = fetched[fetchIndex].data;
-    auto bytesRead = isa_.predecode(instructionBytes.getAsVector<unsigned char>(),
-                                    FETCH_SIZE, pc_, macroOp_);
+    uint64_t toLineEnd = cacheLineWidth_ - (pc_ % cacheLineWidth_);
+    uint16_t first = std::min<uint64_t>(FETCH_SIZE, toLineEnd);
+
+    const memory::MemoryReadResult* head = nullptr;
+    const memory::MemoryReadResult* tail = nullptr;
+
+    for (const auto& r : fetched) {
+      if (r.target.vaddr == pc_) head = &r;
+      if (first < FETCH_SIZE && r.target.vaddr == pc_ + first) tail = &r;
+    }
+
+    if (head == nullptr || (first < FETCH_SIZE && tail == nullptr)) {
+      // Not all fetched instructions are available yet
+      return;
+    }
+
+    std::array<uint8_t, FETCH_SIZE> instructionBytes{};
+    std::memcpy(instructionBytes.data(), head->data.getAsVector<uint8_t>(), first);
+    if (tail) {
+      std::memcpy(instructionBytes.data() + first, tail->data.getAsVector<uint8_t>(), FETCH_SIZE - first);
+    }
+
+    auto bytesRead = isa_.predecode(instructionBytes.data(), FETCH_SIZE, pc_, macroOp_);
 
     if (bytesRead == 100) {  // Clear the fetched data
       mmu_->clearCompletedIntrReads();
 
       pc_ += 4;
 
-      mmu_->requestInstrRead({pc_, FETCH_SIZE});
-      waitingOnRead_ = true;
+      requestFetch();
       return;
     }
 
@@ -185,8 +197,7 @@ void Core::tick() {
 
     pc_ += bytesRead;
 
-    mmu_->requestInstrRead({pc_, FETCH_SIZE});
-    waitingOnRead_ = true;
+    requestFetch();
 
     // Decode
     for (size_t index = 0; index < macroOp_.size(); index++) {
@@ -292,8 +303,7 @@ void Core::execute(std::shared_ptr<Instruction>& uop) {
     // Clear the fetched data
     mmu_->clearCompletedIntrReads();
 
-    mmu_->requestInstrRead({pc_, FETCH_SIZE});
-    waitingOnRead_ = true;
+    requestFetch();
   }
 
   // Writeback
@@ -336,8 +346,7 @@ void Core::processException() {
     // Clear the fetched data
     mmu_->clearCompletedIntrReads();
 
-    mmu_->requestInstrRead({pc_, FETCH_SIZE});
-    waitingOnRead_ = true;
+    requestFetch();
 
     applyStateChange(result.stateChange);
     if (result.idleAfterSyscall) {

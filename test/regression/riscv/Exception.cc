@@ -3,6 +3,7 @@
 
 #include "RISCVRegressionTest.hh"
 #include "capstone/riscv.h"
+#include "gmock/gmock.h"
 
 namespace {
 
