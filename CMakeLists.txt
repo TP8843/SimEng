@@ -252,6 +252,16 @@ endif()
       message(FATAL_ERROR "LLVM was built without RISC-V target")
   endif()
 
+  ## Run tests in parallel by default (override with -DSIMENG_TEST_PARALLEL=N)
+  ProcessorCount(SIMENG_NPROC)
+  if (SIMENG_NPROC EQUAL 0)
+    set(SIMENG_NPROC 1)
+  endif()
+  set(SIMENG_TEST_PARALLEL ${SIMENG_NPROC} CACHE STRING
+      "Number of tests ctest runs in parallel for the test/test-all targets")
+  list(APPEND CMAKE_CTEST_ARGUMENTS --parallel ${SIMENG_TEST_PARALLEL}
+                                    --output-on-failure)
+
   ## Setup googletest ##
   FetchContent_MakeAvailable_Args(googletest EXCLUDE_FROM_ALL)
   enable_testing()
@@ -259,7 +269,7 @@ endif()
   add_subdirectory(test)
   # saves us from having to build all targets before running the tests
   add_custom_target(test-all
-    COMMAND ${CMAKE_CTEST_COMMAND}
+    COMMAND ${CMAKE_CTEST_COMMAND} ${CMAKE_CTEST_ARGUMENTS}
     DEPENDS unittests regression-aarch64 regression-riscv integrationtests
   )
 endif()
