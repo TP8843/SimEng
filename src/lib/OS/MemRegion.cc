@@ -55,16 +55,13 @@ void MemRegion::setHeapReservedEnd(uint64_t end) {
 uint64_t MemRegion::updateBrkRegion(uint64_t brk) {
   if (brk < brkStart_) {
     if (brk != 0) {
-      std::cerr << "[SimEng:MemRegion] Attemped to deallocate more memory than "
+      std::cerr << "[SimEng:MemRegion] Attempted to deallocate more memory than "
                    "is available to the process heap region."
                 << std::endl;
     }
     return brk_;
   }
-  // For simplicity we update only the brk point when the binary under
-  // simulation is giving memory back to the system. We do not delete any page
-  // table mappings or page frames assosciated with the deallocated memory
-  // region.
+
   uint64_t newBrk = upAlign(brk, PAGE_SIZE);
   uint64_t oldBrk = upAlign(brk_, PAGE_SIZE);
 
@@ -74,14 +71,23 @@ uint64_t MemRegion::updateBrkRegion(uint64_t brk) {
   }
 
   if (brk < brk_) {
+    // Like Linux, release whole pages above the new brk, so a
+    // subsequent call to updateBrkRegion will not reuse these pages.
+    // NOTE: Keep the initially reserved heap region intact.
+
+    uint64_t releaseStart = std::max(newBrk, heapReservedEnd_);
+    if (oldBrk > releaseStart) {
+      unmapRegion(releaseStart, oldBrk - releaseStart);
+    }
+    
     brk_ = brk;
     return brk_;
   }
   if (newBrk > stackGuardAddr_) {
-    std::cerr << "[SimEng:MemRegion] Attempting to increasing program brake "
+    std::cerr << "[SimEng:MemRegion] Attempting to increase program break "
                  "beyond stack guard gap."
               << std::endl;
-    std::exit(1);
+    return brk_;
   }
 
   // brk can be moved freely inside the already 
