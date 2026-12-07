@@ -14,7 +14,6 @@ Fetch:
 Process-Image:
   Heap-Size: 1073741824
   Stack-Size: 1048576
-  Mmap-Size: 1073741824
 Register-Set:
   GeneralPurpose-Count: 154
   FloatingPoint/SVE-Count: 90

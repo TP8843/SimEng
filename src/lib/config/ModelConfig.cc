@@ -415,19 +415,13 @@ void ModelConfig::setExpectations(bool isDefault) {
   expectations_["Process-Image"]["Stack-Size"].setValueBounds<uint64_t>(
       1, UINT64_MAX);
 
-  expectations_["Process-Image"].addChild(
-      ExpectationNode::createExpectation<uint64_t>(200000, "Mmap-Size", true));
-  expectations_["Process-Image"]["Mmap-Size"].setValueBounds<uint64_t>(
-      1, UINT64_MAX);
-
   // Early check on ["Process-Image"][wildcard] as values are needed to inform
   // the expected lower bound of the ["Memory-Hierarchy"]["DRAM"]["Size"] value
   uint64_t simMemLowerBound = 500000;
   if (!isDefault) {
     simMemLowerBound = 0;
     uint64_t regionSize = 0;
-    std::vector<std::string> subFields = {"Heap-Size", "Stack-Size",
-                                          "Mmap-Size"};
+    std::vector<std::string> subFields = {"Heap-Size", "Stack-Size"};
     // Get the size of each process image region to determine the lower bound of
     // the simulated memory size
     for (const auto& field : subFields) {

@@ -26,10 +26,6 @@
   Ports:
     {
       '0': { Portname: 0, Instruction-Group-Support: [INT, FLOAT, LOAD, STORE, BRANCH] },
-    },
-  Process-Image:
-    {
-      Mmap-Size: 1048576 # 16 pages (to allow for mmap testing)
     }
 }
 )YAML";
