@@ -20,7 +20,7 @@ class PerceptronPredictorTest : public testing::Test {
 TEST_F(PerceptronPredictorTest, Miss) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Perceptron, BTB-Tag-Bits: 11, "
-      "Global-History-Length: 10, RAS-entries: 5}}");
+      "Global-History-Length: 10, RAS-Entries: 5}}");
   auto predictor = simeng::PerceptronPredictor();
   auto prediction = predictor.predict(0, BranchType::Conditional, 0);
   EXPECT_TRUE(prediction.isTaken);
@@ -33,7 +33,7 @@ TEST_F(PerceptronPredictorTest, Miss) {
 TEST_F(PerceptronPredictorTest, RAS) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Perceptron, BTB-Tag-Bits: 11, "
-      "Global-History-Length: 10, RAS-entries: 10}}");
+      "Global-History-Length: 10, RAS-Entries: 10}}");
   auto predictor = simeng::PerceptronPredictor();
   auto prediction = predictor.predict(8, BranchType::SubroutineCall, 8);
   EXPECT_TRUE(prediction.isTaken);
@@ -73,7 +73,7 @@ TEST_F(PerceptronPredictorTest, RAS) {
 TEST_F(PerceptronPredictorTest, Hit) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Perceptron, BTB-Tag-Bits: 5, "
-      "Global-History-Length: 1, RAS-entries: 5}}");
+      "Global-History-Length: 1, RAS-Entries: 5}}");
   auto predictor = simeng::PerceptronPredictor();
   predictor.predict(0, BranchType::Conditional, 0);
   predictor.update(0, true, 16, BranchType::Conditional, 0);
@@ -96,7 +96,7 @@ TEST_F(PerceptronPredictorTest, Hit) {
 TEST_F(PerceptronPredictorTest, GlobalIndexing) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Perceptron, BTB-Tag-Bits: 10, "
-      "Global-History-Length: 10, RAS-entries: 5}}");
+      "Global-History-Length: 10, RAS-Entries: 5}}");
   auto predictor = simeng::PerceptronPredictor();
   // Spool up first global history pattern
   predictor.predict(0, BranchType::Conditional, 0);
@@ -214,7 +214,7 @@ TEST_F(PerceptronPredictorTest, GlobalIndexing) {
 TEST_F(PerceptronPredictorTest, flush) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Perceptron, BTB-Tag-Bits: 11, "
-      "Global-History-Length: 10, RAS-entries: 10}}");
+      "Global-History-Length: 10, RAS-Entries: 10}}");
   auto predictor = simeng::PerceptronPredictor();
   // Add some entries to the RAS
   auto prediction = predictor.predict(8, BranchType::SubroutineCall, 8);
@@ -251,7 +251,7 @@ TEST_F(PerceptronPredictorTest, flush) {
 TEST_F(PerceptronPredictorTest, speculativeGlobalHistory) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Perceptron, BTB-Tag-Bits: 6, "
-      "Global-History-Length: 6, RAS-entries: 5}}");
+      "Global-History-Length: 6, RAS-Entries: 5}}");
   auto predictor = simeng::PerceptronPredictor();
   BranchPrediction pred;
 

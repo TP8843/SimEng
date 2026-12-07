@@ -170,7 +170,7 @@ Saturating-Count-Bits
 Global-History-Length
     The number of bits used to record the global history of branch directions. Each bit represents one branch direction.  For ``PerceptronPredictor``, this dictates the size of the perceptrons (with each perceptron having Global-History-Length + 1 weights).
 
-RAS-entries
+RAS-Entries
     The number of entries in the Return Address Stack (RAS).
 
 Fallback-Static-Predictor

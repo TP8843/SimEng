@@ -56,9 +56,10 @@ TEST(ConfigTest, Default) {
       "1\n'Queue-Sizes':\n  ROB: 32\n  Load: 16\n  Store: "
       "16\n'Port-Allocator':\n  Type: Balanced\n'Branch-Predictor':\n  Type: "
       "Perceptron\n  'BTB-Tag-Bits': 8\n  'Global-History-Length': 8\n  "
-      "'RAS-entries': 8\n'L1-Data-Memory':\n  'Interface-Type': "
-      "Flat\n'L1-Instruction-Memory':\n  'Interface-Type': "
-      "Flat\n'LSQ-L1-Interface':\n  'Access-Latency': 4\n  Exclusive: 0\n  "
+      "'RAS-Entries': 8\n'Memory-Hierarchy':\n  'Cache-Line-Width': 64\n  'L1-Data':\n"
+      "    'Access-Latency': 1\n    Size: 32768\n"
+      "  DRAM:\n    'Interface-Type': Flat\n    'Access-Latency': 1\n    Size: 104857600\n"
+      "'LSQ-L1-Interface':\n  Exclusive: 0\n  "
       "'Load-Bandwidth': 32\n  'Store-Bandwidth': 32\n  "
       "'Permitted-Requests-Per-Cycle': 1\n  'Permitted-Loads-Per-Cycle': 1\n  "
       "'Permitted-Stores-Per-Cycle': 1\nPorts:\n  0:\n    Portname: 0\n    "
@@ -74,9 +75,9 @@ TEST(ConfigTest, Default) {
       " 'Instruction-Group-Nums':\n      - 87\n'CPU-Info':\n  "
       "'Generate-Special-Dir': 1\n  'Special-File-Dir-Path': " SIMENG_BUILD_DIR
       "/specialFiles/\n  'Core-Count': 1\n  'Socket-Count': 1\n  SMT: 1\n  "
-      "BogoMIPS: 0\n  Features: ''\n  'CPU-Implementer': 0x0\n  "
-      "'CPU-Architecture': 0\n  'CPU-Variant': 0x0\n  'CPU-Part': 0x0\n  "
-      "'CPU-Revision': 0\n  'Package-Count': 1\n";
+      "BogoMIPS: 0\n  Features: ''\n  'CPU-Implementer': 0x00\n  "
+      "'CPU-Architecture': 0\n  'CPU-Variant': 0x0\n  'CPU-Part': 0x000\n  "
+      "'CPU-Revision': 0\n  'Package-Count': 1\n'Environment-Variables':\n  - ''\n";
   EXPECT_EQ(emittedConfig, expectedValues);
 
   // Generate default for rv64 ISA
@@ -110,10 +111,11 @@ TEST(ConfigTest, Default) {
       "1\n  'LSQ-Completion': 1\n'Queue-Sizes':\n  ROB: 32\n  Load: 16\n  "
       "Store: 16\n'Port-Allocator':\n  Type: Balanced\n'Branch-Predictor':\n  "
       "Type: Perceptron\n  'BTB-Tag-Bits': "
-      "8\n  'Global-History-Length': 8\n  'RAS-entries': "
-      "8\n'L1-Data-Memory':\n  'Interface-Type': "
-      "Flat\n'L1-Instruction-Memory':\n  'Interface-Type': "
-      "Flat\n'LSQ-L1-Interface':\n  'Access-Latency': 4\n  Exclusive: 0\n  "
+      "8\n  'Global-History-Length': 8\n  'RAS-Entries': "
+      "8\n'Memory-Hierarchy':\n  'Cache-Line-Width': 64\n  'L1-Data':\n"
+      "    'Access-Latency': 1\n    Size: 32768\n"
+      "  DRAM:\n    'Interface-Type': Flat\n    'Access-Latency': 1\n    Size: 104857600\n"
+      "'LSQ-L1-Interface':\n  Exclusive: 0\n  "
       "'Load-Bandwidth': 32\n  'Store-Bandwidth': 32\n  "
       "'Permitted-Requests-Per-Cycle': 1\n  'Permitted-Loads-Per-Cycle': 1\n  "
       "'Permitted-Stores-Per-Cycle': 1\nPorts:\n  0:\n    Portname: 0\n    "
@@ -129,9 +131,9 @@ TEST(ConfigTest, Default) {
       "'Instruction-Group-Nums':\n      - 24\n'CPU-Info':\n  "
       "'Generate-Special-Dir': 1\n  'Special-File-Dir-Path': " SIMENG_BUILD_DIR
       "/specialFiles/\n  'Core-Count': 1\n  'Socket-Count': 1\n  SMT: 1\n  "
-      "BogoMIPS: 0\n  Features: ''\n  'CPU-Implementer': 0x0\n  "
-      "'CPU-Architecture': 0\n  'CPU-Variant': 0x0\n  'CPU-Part': 0x0\n  "
-      "'CPU-Revision': 0\n  'Package-Count': 1\n";
+      "BogoMIPS: 0\n  Features: ''\n  'CPU-Implementer': 0x00\n  "
+      "'CPU-Architecture': 0\n  'CPU-Variant': 0x0\n  'CPU-Part': 0x000\n  "
+      "'CPU-Revision': 0\n  'Package-Count': 1\n'Environment-Variables':\n  - ''\n";
   EXPECT_EQ(emittedConfig, expectedValues);
 }
 
@@ -381,6 +383,7 @@ TEST(ConfigTest, configFromFile) {
       aarch64_sysreg::AARCH64_SYSREG_TPIDR_EL0,
       aarch64_sysreg::AARCH64_SYSREG_MIDR_EL1,
       aarch64_sysreg::AARCH64_SYSREG_CNTVCT_EL0,
+      aarch64_sysreg::AARCH64_SYSREG_CNTFRQ_EL0,
       aarch64_sysreg::AARCH64_SYSREG_PMCCNTR_EL0,
       aarch64_sysreg::AARCH64_SYSREG_SVCR,
       aarch64_sysreg::AARCH64_SYSREG_TPIDR2_EL0};

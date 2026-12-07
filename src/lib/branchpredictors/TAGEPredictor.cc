@@ -12,7 +12,7 @@ TAGEPredictor::TAGEPredictor(ryml::ConstNodeRef config)
           config["Branch-Predictor"]["Saturating-Count-Bits"].as<uint8_t>()),
       globalHistoryLength_(
           config["Branch-Predictor"]["Global-History-Length"].as<uint16_t>()),
-      rasSize_(config["Branch-Predictor"]["RAS-entries"].as<uint16_t>()),
+      rasSize_(config["Branch-Predictor"]["RAS-Entries"].as<uint16_t>()),
       globalHistory_(1 << (numTAGETables_ + 1)),
       tagLength_(config["Branch-Predictor"]["Tag-Length"].as<uint8_t>()) {
   // Calculate the saturation counter boundary between weakly taken and

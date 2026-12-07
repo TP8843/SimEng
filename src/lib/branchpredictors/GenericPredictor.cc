@@ -8,7 +8,7 @@ GenericPredictor::GenericPredictor(ryml::ConstNodeRef config)
           config["Branch-Predictor"]["Saturating-Count-Bits"].as<uint8_t>()),
       globalHistoryLength_(
           config["Branch-Predictor"]["Global-History-Length"].as<uint16_t>()),
-      rasSize_(config["Branch-Predictor"]["RAS-entries"].as<uint16_t>()) {
+      rasSize_(config["Branch-Predictor"]["RAS-Entries"].as<uint16_t>()) {
   // Calculate the saturation counter boundary between weakly taken and
   // not-taken. `(2 ^ num_sat_cnt_bits) / 2` gives the weakly taken state
   // value

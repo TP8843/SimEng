@@ -6,7 +6,7 @@ PerceptronPredictor::PerceptronPredictor(ryml::ConstNodeRef config)
     : btbBits_(config["Branch-Predictor"]["BTB-Tag-Bits"].as<uint64_t>()),
       globalHistoryLength_(
           config["Branch-Predictor"]["Global-History-Length"].as<uint64_t>()),
-      rasSize_(config["Branch-Predictor"]["RAS-entries"].as<uint64_t>()) {
+      rasSize_(config["Branch-Predictor"]["RAS-Entries"].as<uint64_t>()) {
   // Build BTB based on config options
   uint32_t btbSize = (1ul << btbBits_);
   btb_.resize(btbSize);

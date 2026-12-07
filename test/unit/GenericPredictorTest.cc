@@ -22,7 +22,7 @@ TEST_F(GenericPredictorTest, Miss) {
   ConfigInit configInit = ConfigInit(
       config::ISA::AArch64,
       "{Branch-Predictor: {Type: Generic, BTB-Tag-Bits: 11, "
-      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-entries: 5, "
+      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-Entries: 5, "
       "Fallback-Static-Predictor: Always-Taken}}");
   auto predictor = simeng::GenericPredictor();
   auto prediction = predictor.predict(0, BranchType::Conditional, 0);
@@ -31,7 +31,7 @@ TEST_F(GenericPredictorTest, Miss) {
   configInit = ConfigInit(
       config::ISA::AArch64,
       "{Branch-Predictor: {Type: Generic, BTB-Tag-Bits: 11, "
-      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-entries: 5, "
+      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-Entries: 5, "
       "Fallback-Static-Predictor: Always-Not-Taken}}");
   predictor = simeng::GenericPredictor();
   prediction = predictor.predict(0, BranchType::Conditional, 0);
@@ -45,7 +45,7 @@ TEST_F(GenericPredictorTest, Miss) {
 TEST_F(GenericPredictorTest, RAS) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Generic, BTB-Tag-Bits: 11, "
-      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-entries: 10, "
+      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-Entries: 10, "
       "Fallback-Static-Predictor: Always-Taken}}");
   auto predictor = simeng::GenericPredictor();
   auto prediction = predictor.predict(8, BranchType::SubroutineCall, 8);
@@ -86,7 +86,7 @@ TEST_F(GenericPredictorTest, RAS) {
 TEST_F(GenericPredictorTest, Hit) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Generic, BTB-Tag-Bits: 5, "
-      "Saturating-Count-Bits: 2, Global-History-Length: 1, RAS-entries: 5, "
+      "Saturating-Count-Bits: 2, Global-History-Length: 1, RAS-Entries: 5, "
       "Fallback-Static-Predictor: Always-Taken}}");
   auto predictor = simeng::GenericPredictor();
   predictor.predict(0, BranchType::Conditional, 0);
@@ -110,7 +110,7 @@ TEST_F(GenericPredictorTest, Hit) {
 TEST_F(GenericPredictorTest, GlobalIndexing) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Generic, BTB-Tag-Bits: 10, "
-      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-entries: 5, "
+      "Saturating-Count-Bits: 2, Global-History-Length: 10, RAS-Entries: 5, "
       "Fallback-Static-Predictor: Always-Not-Taken}}");
   auto predictor = simeng::GenericPredictor();
   // Spool up first global history pattern
@@ -229,7 +229,7 @@ TEST_F(GenericPredictorTest, GlobalIndexing) {
 TEST_F(GenericPredictorTest, flush) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {BTB-Tag-Bits: 11, Saturating-Count-Bits: 2, "
-      "Global-History-Length: 10, RAS-entries: 10, Fallback-Static-Predictor: "
+      "Global-History-Length: 10, RAS-Entries: 10, Fallback-Static-Predictor: "
       "Always-Taken}}");
   auto predictor = simeng::GenericPredictor();
   // Add some entries to the RAS
@@ -267,7 +267,7 @@ TEST_F(GenericPredictorTest, flush) {
 TEST_F(GenericPredictorTest, speculativeGlobalHistory) {
   simeng::config::SimInfo::addToConfig(
       "{Branch-Predictor: {Type: Generic, BTB-Tag-Bits: 6, "
-      "Saturating-Count-Bits: 2, Global-History-Length: 6, RAS-entries: 10, "
+      "Saturating-Count-Bits: 2, Global-History-Length: 6, RAS-Entries: 10, "
       "Fallback-Static-Predictor: Always-Taken}}");
   auto predictor = simeng::GenericPredictor();
   BranchPrediction pred;

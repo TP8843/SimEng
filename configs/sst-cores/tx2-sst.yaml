@@ -32,7 +32,7 @@ Branch-Predictor:
   Type: "Perceptron"
   BTB-Tag-Bits: 11
   Global-History-Length: 10
-  RAS-entries: 5
+  RAS-Entries: 5
 L1-Data-Memory:
   Interface-Type: External
 L1-Instruction-Memory:

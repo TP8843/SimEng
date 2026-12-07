@@ -570,8 +570,8 @@ void ModelConfig::setExpectations(bool isDefault) {
       .setValueBounds<uint16_t>(1, 32);
 
   expectations_["Branch-Predictor"].addChild(
-      ExpectationNode::createExpectation<uint16_t>(8, "RAS-entries"));
-  expectations_["Branch-Predictor"]["RAS-entries"].setValueBounds<uint16_t>(
+      ExpectationNode::createExpectation<uint16_t>(8, "RAS-Entries"));
+  expectations_["Branch-Predictor"]["RAS-Entries"].setValueBounds<uint16_t>(
       1, UINT16_MAX);
 
   // The saturating counter bits and the fallback predictor
