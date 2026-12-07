@@ -1,5 +1,7 @@
 set(TEST_SOURCES
     ConfigTest.cc
+    VirtMemTests.cc
+    ../testenv/FilesEnv.cc
 )
 
 add_executable(integrationtests ${TEST_SOURCES})
