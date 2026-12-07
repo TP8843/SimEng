@@ -156,6 +156,11 @@ uint64_t MemRegion::addVma(VMA vma, uint64_t startAddr) {
     while (itr != first) {
       auto next = std::next(itr, 1);
       uint64_t oldStart = startAddr;
+
+      // Stop search if the current VMA is too close to the mmap end
+      if (itr->vmStart_ < mmapEnd_ + size)
+        break;
+      
       startAddr = startAddr && startAddr < itr->vmStart_ ? startAddr
                                                          : itr->vmStart_ - size;
       space = itr->vmStart_ - startAddr;
@@ -194,14 +199,15 @@ uint64_t MemRegion::addVma(VMA vma, uint64_t startAddr) {
        the mmap address region.
     */
 
-    // If there is no space, then return a failure value
-    if (itr->vmStart_ < mmapEnd_ + size) return 0;
-    
+    if (itr->vmStart_ < mmapEnd_ + size) {
+      // We can't find any space for the new VMA, the entire VMA space is
+      // congested and mapped.
+      return 0;
+    }
+
     startAddr = itr->vmStart_ - size;
     space = startAddr - mmapEnd_;
     if (startAddr < mmapEnd_) {
-      // We can't find any space for the new VMA, the entire VMA space is
-      // congested and mapped.
       return 0;
     }
     vma.vmStart_ = startAddr;
@@ -338,13 +344,6 @@ int64_t MemRegion::removeVma(uint64_t addr, uint64_t length) {
 
 int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
                               int flags, HostFileMMap hfmmap) {
-  // mmap_min_addr
-  if (startAddr && startAddr < mmapEnd_) {
-    std::cerr << "[SimEng::MemRegion] Start address given to mmapRegion is "
-                 "less than mmap_min_addr: "
-              << startAddr << std::endl;
-    return -1;
-  }
 
   // Always use pageSize aligned sizes.
   uint64_t size = upAlign(length, PAGE_SIZE);
@@ -352,21 +351,24 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
   uint64_t fixed = flags & syscalls::mmap::flags::SIMENG_MAP_FIXED;
 
   if (fixed) {
+    // mmap_min_addr is checked inside the syscall handler, to allow the
+    // program to be loaded at the start of the address space.
     if (downAlign(startAddr, PAGE_SIZE) != startAddr) {
       std::cerr << "[SimEng:MemRegion] Addr argument specified with MAP_FIXED "
                    "flag to the mmap call is not page aligned."
                 << std::endl;
       return -1;
     }
-    if (startAddr + length > addressSpaceSize_) {
+    if (size > addressSpaceSize_ || startAddr > addressSpaceSize_ - size) {
       std::cerr << "[SimEng:MemRegion] Addr and length argument specified with "
                    "MAP_FIXED flag to the mmap call exceeds virtual address "
                    "space size available to the process."
                 << std::endl;
+      return -1;
     }
 
-    if (isVmMapped(startAddr, length)) {
-      unmapRegion(startAddr, length);
+    if (isVmMapped(startAddr, size)) {
+      unmapRegion(startAddr, size);
     }
 
     VMA vma = VMA(prot, flags, size, hfmmap);
@@ -374,21 +376,28 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
     return retAddr;
   }
 
-  if (startAddr + length > stackGuardAddr_) {
-    std::cerr << "[SimEng:MemRegion] Address range given to mmapRegion is "
-                 "greater than virtual address space"
-              << std::endl;
+  startAddr = downAlign(startAddr, PAGE_SIZE);
+
+  // Check that size is valid
+  if (size == 0 || size > mmapBase_ - mmapEnd_) {
     return -1;
   }
 
-  startAddr = downAlign(startAddr, PAGE_SIZE);
+  
   VMA vma = VMA(prot, flags, size, hfmmap);
   // Check if provided hint address exists in VMA region or overlaps with heap
   // or stack regions.
-  // TODO: Check if offset should be contained in HostBackedFileMMap,
-  // because hfmmaps are shared during unmaps.
-  // return addVma(vma, startAddr);
-  uint64_t retAddr = addVma(vma, startAddr);
+  if (startAddr && // startAddr has a provided hint
+      startAddr < mmapBase_ && // startAddr lies below top of mmap region
+      startAddr >= mmapEnd_ && // startAddr lies above bottom of mmap region
+      size <= mmapBase_ - startAddr && // end of mmap lies below top of mmap region
+      !isVmMapped(startAddr, size)) {
+    return addVmaExactlyAtAddr(vma, startAddr);
+  }
+
+  // If no hint was provided, or the hint cannot be used,
+  // add the VMA at the next available address.
+  uint64_t retAddr = addVma(vma, 0);
   return retAddr;
 }
 

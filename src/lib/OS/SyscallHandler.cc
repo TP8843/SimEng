@@ -1640,6 +1640,14 @@ int64_t SyscallHandler::clone(uint64_t flags, uint64_t stackPtr,
 
 int64_t SyscallHandler::mmap(uint64_t addr, size_t length, int prot, int flags,
                              int fd, off_t offset) {
+  // Bound on mmap_min_addr when attempting to map at a fixed address
+  if ((flags & syscalls::mmap::flags::SIMENG_MAP_FIXED) && addr < PAGE_SIZE) {
+    std::cerr << "[SimEng:SyscallHandler:" << currentInfo_.threadId
+              << "] Start address given to mmap is less than mmap_min_addr: "
+                 << addr << std::endl;
+    return -1;
+  }
+
   auto process = OS_->getProcess(currentInfo_.threadId);
   HostFileMMap hostfile;
 

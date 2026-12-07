@@ -196,6 +196,9 @@ class VirtualMemoryArea {
 
   /** Reference to the HostFileMMap associated with this VMA. */
   HostFileMMap hfmmap_;
+
+  // TODO: For mmap, check if offset should be contained in HostBackedFileMMap,
+  // because hfmmaps are shared during unmaps.
 };
 
 typedef VirtualMemoryArea VMA;
