@@ -37,4 +37,4 @@ target_compile_options(regression-aarch64 PRIVATE ${SIMENG_COMPILE_OPTIONS})
 target_compile_definitions(regression-aarch64 PRIVATE
   "SIMENG_AARCH64_TEST_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
-add_test(NAME regression-aarch64-test COMMAND regression-aarch64)
+simeng_add_sharded_test(regression-aarch64 regression-aarch64 10)

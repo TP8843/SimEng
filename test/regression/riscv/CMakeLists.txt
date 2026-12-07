@@ -31,4 +31,4 @@ target_compile_options(regression-riscv PRIVATE ${SIMENG_COMPILE_OPTIONS})
 target_compile_definitions(regression-riscv PRIVATE
   "SIMENG_RISCV_TEST_ROOT=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
-add_test(NAME regression-riscv-test COMMAND regression-riscv)
+simeng_add_sharded_test(regression-riscv regression-riscv 4)
