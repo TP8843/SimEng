@@ -1329,7 +1329,7 @@ uint64_t SyscallHandler::clockGetTime(uint64_t clkId, uint64_t systemTimer,
 int64_t SyscallHandler::ftruncate(uint64_t fd, uint64_t length) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
 
@@ -1354,7 +1354,7 @@ int64_t SyscallHandler::faccessat(int64_t dfd, const std::string& filename,
 
   // Get correct dirfd
   int64_t dirfd = SyscallHandler::getDirFd(dfd, filename);
-  if (dirfd == -1) return EBADF;
+  if (dirfd == -1) return -EBADF;
 
   // Pass call through to host
   int64_t retval = ::faccessat(dirfd, new_pathname.c_str(), mode, flag);
@@ -1391,7 +1391,7 @@ int64_t SyscallHandler::newfstatat(int64_t dfd, const std::string& filename,
 
   // Get correct dirfd
   int64_t dirfd = SyscallHandler::getDirFd(dfd, filename);
-  if (dirfd == -1) return EBADF;
+  if (dirfd == -1) return -EBADF;
   // std::cerr << "newfstatat flags 0x" << std::hex << flag << std::dec
   //           << std::endl;
 
@@ -1450,7 +1450,7 @@ int64_t SyscallHandler::newfstatat(int64_t dfd, const std::string& filename,
 int64_t SyscallHandler::fstat(int64_t fd, stat& out) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
 
@@ -1558,7 +1558,7 @@ int64_t SyscallHandler::ioctl(int64_t fd, uint64_t request,
                               std::vector<char>& out) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
 
@@ -1593,7 +1593,7 @@ int64_t SyscallHandler::ioctl(int64_t fd, uint64_t request,
 uint64_t SyscallHandler::lseek(int64_t fd, uint64_t offset, int64_t whence) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
   return ::lseek(hfd, offset, whence);
@@ -1743,8 +1743,8 @@ int64_t SyscallHandler::openat(int64_t dfd, const std::string& filename,
     // std::cerr
     //     << "[SimEng:SyscallHandler] Error getting dirfd for file at pathname:
     //     "
-    //     << new_pathname << " with errno " << EBADF << std::endl;
-    return EBADF;
+    //     << new_pathname << " with errno " << -EBADF << std::endl;
+    return -EBADF;
   }
 
   auto proc = OS_->getProcess(currentInfo_.threadId);
@@ -1769,7 +1769,7 @@ int64_t SyscallHandler::readlinkat(int64_t dirfd, const std::string& pathname,
 int64_t SyscallHandler::getdents64(int64_t fd, void* buf, uint64_t count) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
 
@@ -1825,7 +1825,7 @@ int64_t SyscallHandler::getdents64(int64_t fd, void* buf, uint64_t count) {
 int64_t SyscallHandler::read(int64_t fd, void* buf, uint64_t count) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
   return ::read(hfd, buf, count);
@@ -1834,7 +1834,7 @@ int64_t SyscallHandler::read(int64_t fd, void* buf, uint64_t count) {
 int64_t SyscallHandler::readv(int64_t fd, const void* iovdata, int iovcnt) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
   return ::readv(hfd, reinterpret_cast<const struct iovec*>(iovdata), iovcnt);
@@ -1844,7 +1844,7 @@ int64_t SyscallHandler::pread64(int64_t fd, void* buf, size_t count,
                                 off_t offset) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
   return ::pread(hfd, buf, count, offset);
@@ -1914,7 +1914,7 @@ int64_t SyscallHandler::setTidAddress(uint64_t tidptr) {
 int64_t SyscallHandler::write(int64_t fd, const void* buf, uint64_t count) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
   return ::write(hfd, buf, count);
@@ -1923,7 +1923,7 @@ int64_t SyscallHandler::write(int64_t fd, const void* buf, uint64_t count) {
 int64_t SyscallHandler::writev(int64_t fd, const void* iovdata, int iovcnt) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return EBADF;
+    return -EBADF;
   }
   int64_t hfd = entry.getFd();
   return ::writev(hfd, reinterpret_cast<const struct iovec*>(iovdata), iovcnt);
