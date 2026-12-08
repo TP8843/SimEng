@@ -422,6 +422,12 @@ int64_t MemRegion::unmapRegion(uint64_t addr, uint64_t length) {
     return -1;
   }
 
+  // Reject empty ranges and ranges past the end of the address space
+  if (length == 0 || length > addressSpaceSize_ ||
+      addr > addressSpaceSize_ - length) {
+    return -1;
+  }
+
   uint64_t size = upAlign(length, PAGE_SIZE);
   uint64_t value = removeVma(addr, size);
 
