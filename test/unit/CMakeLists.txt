@@ -24,6 +24,7 @@ set(TEST_SOURCES
     pipeline/ReorderBufferTest.cc
     pipeline/WritebackUnitTest.cc
     memory/MemRegionTest.cc
+    memory/VmaTest.cc
     ArchitecturalRegisterFileSetTest.cc
     ElfTest.cc
     GenericPredictorTest.cc
