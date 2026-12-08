@@ -945,6 +945,24 @@ TEST_F(MemRegionTest, UnmapEmptyRegion) {
   expectVmaList({{mmap_base_ - PAGE_SIZE, PAGE_SIZE}});
 }
 
+TEST_F(MemRegionTest, UnmapLength0) {
+  makeRegion();
+
+  // Should refuse a length 0 unmap
+  ASSERT_EQ(map(PAGE_SIZE * 3), mmap_base_ - PAGE_SIZE * 3);
+  EXPECT_EQ(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE, 0), -1);
+  ASSERT_EQ(ptRemovals_.size(), 0);
+}
+
+TEST_F(MemRegionTest, UnmapIntegerOverflow) {
+  makeRegion();
+
+  // Should refuse an unmap that overflows the address space
+  ASSERT_EQ(map(PAGE_SIZE * 3), mmap_base_ - PAGE_SIZE * 3);
+  EXPECT_EQ(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE, UINT64_MAX - PAGE_SIZE), -1);
+  ASSERT_EQ(ptRemovals_.size(), 0);
+}
+
 TEST_F(MemRegionTest, MmapFillsGapLeftByUnmap) {
   makeRegion();
 
