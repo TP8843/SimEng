@@ -48,17 +48,23 @@ uint64_t MemRegion::getMmapBase() const { return mmapBase_; }
 
 uint64_t MemRegion::getProcessImgSize() const { return addressSpaceSize_; }
 
-void MemRegion::setHeapReservedEnd(uint64_t end) {
-  heapReservedEnd_ = end;
-}
+void MemRegion::setHeapReservedEnd(uint64_t end) { heapReservedEnd_ = end; }
 
 uint64_t MemRegion::updateBrkRegion(uint64_t brk) {
   if (brk < brkStart_) {
     if (brk != 0) {
-      std::cerr << "[SimEng:MemRegion] Attempted to deallocate more memory than "
-                   "is available to the process heap region."
-                << std::endl;
+      std::cerr
+          << "[SimEng:MemRegion] Attempted to deallocate more memory than "
+             "is available to the process heap region."
+          << std::endl;
     }
+    return brk_;
+  }
+
+  if (brk > stackGuardAddr_) {
+    std::cerr << "[SimEng:MemRegion] Attempting to increase program break "
+                 "beyond stack guard gap."
+              << std::endl;
     return brk_;
   }
 
@@ -79,18 +85,12 @@ uint64_t MemRegion::updateBrkRegion(uint64_t brk) {
     if (oldBrk > releaseStart) {
       unmapRegion(releaseStart, oldBrk - releaseStart);
     }
-    
+
     brk_ = brk;
     return brk_;
   }
-  if (newBrk > stackGuardAddr_) {
-    std::cerr << "[SimEng:MemRegion] Attempting to increase program break "
-                 "beyond stack guard gap."
-              << std::endl;
-    return brk_;
-  }
 
-  // brk can be moved freely inside the already 
+  // brk can be moved freely inside the already
   // reserved and backed heap region
   if (newBrk <= heapReservedEnd_) {
     brk_ = brk;
@@ -139,6 +139,14 @@ uint64_t MemRegion::addVma(VMA vma, uint64_t startAddr) {
       itr++;
     }
 
+    // Every VMA lies at or above mmapBase_, so put VMA at the head of the list
+    if (itr == VMAlist_.rend()) {
+      vma.vmStart_ = mmapBase_ - size;
+      vma.vmEnd_ = mmapBase_;
+      VMAlist_.push_front(vma);
+      return vma.vmStart_;
+    }
+
     uint64_t effStartAddr = startAddr;
     uint64_t space = 0;
 
@@ -164,9 +172,8 @@ uint64_t MemRegion::addVma(VMA vma, uint64_t startAddr) {
       uint64_t oldStart = startAddr;
 
       // Stop search if the current VMA is too close to the mmap end
-      if (itr->vmStart_ < mmapEnd_ + size)
-        break;
-      
+      if (itr->vmStart_ < mmapEnd_ + size) break;
+
       startAddr = startAddr && startAddr < itr->vmStart_ ? startAddr
                                                          : itr->vmStart_ - size;
       space = itr->vmStart_ - startAddr;
@@ -350,7 +357,6 @@ int64_t MemRegion::removeVma(uint64_t addr, uint64_t length) {
 
 int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
                               int flags, HostFileMMap hfmmap) {
-
   // Always use pageSize aligned sizes.
   uint64_t size = upAlign(length, PAGE_SIZE);
 
@@ -373,30 +379,31 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
       return -1;
     }
 
-    if (isVmMapped(startAddr, size)) {
-      unmapRegion(startAddr, size);
-    }
+    // Always unmap when using MAP_FIXED
+    unmapRegion(startAddr, size);
 
     VMA vma = VMA(prot, flags, size, hfmmap);
     uint64_t retAddr = addVmaExactlyAtAddr(vma, startAddr);
     return retAddr;
   }
 
-  startAddr = downAlign(startAddr, PAGE_SIZE);
+  // Round up startAddr to the nearest page boundary, following the behaviour of
+  // Linux
+  startAddr = upAlign(startAddr, PAGE_SIZE);
 
   // Check that size is valid
   if (size == 0 || size > mmapBase_ - mmapEnd_) {
     return -1;
   }
 
-  
   VMA vma = VMA(prot, flags, size, hfmmap);
   // Check if provided hint address exists in VMA region or overlaps with heap
   // or stack regions.
-  if (startAddr && // startAddr has a provided hint
-      startAddr < mmapBase_ && // startAddr lies below top of mmap region
-      startAddr >= mmapEnd_ && // startAddr lies above bottom of mmap region
-      size <= mmapBase_ - startAddr && // end of mmap lies below top of mmap region
+  if (startAddr &&              // startAddr has a provided hint
+      startAddr < mmapBase_ &&  // startAddr lies below top of mmap region
+      startAddr >= mmapEnd_ &&  // startAddr lies above bottom of mmap region
+      size <=
+          mmapBase_ - startAddr &&  // end of mmap lies below top of mmap region
       !isVmMapped(startAddr, size)) {
     return addVmaExactlyAtAddr(vma, startAddr);
   }
