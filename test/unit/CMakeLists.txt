@@ -28,6 +28,8 @@ set(TEST_SOURCES
     memory/SimpleMemTest.cc
     os/PageFrameAllocatorTest.cc
     os/PageTableTest.cc
+    os/FileDescArrayTest.cc
+    os/HostBackedFileMMapsTest.cc
     ArchitecturalRegisterFileSetTest.cc
     ElfTest.cc
     GenericPredictorTest.cc
