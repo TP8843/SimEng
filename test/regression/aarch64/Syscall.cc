@@ -476,14 +476,16 @@ TEST_P(Syscall, file_read) {
 
   // Check result of readv operations
   const char refReadv[] = "ABCD\0UV\0EFGH\0\0\0\0MNOPQRST";
-  std::vector<char> dataReadv = getMemoryData(process_->getHeapStart(), strlen(refReadv));
+  std::vector<char> dataReadv =
+      getMemoryData(process_->getHeapStart(), strlen(refReadv));
   for (size_t i = 0; i < strlen(refReadv); i++) {
     EXPECT_EQ(dataReadv[i], refReadv[i]) << "at index i=" << i << '\n';
   }
 
   // Check result of read operation
   const char refRead[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-  std::vector<char> dataRead = getMemoryData(process_->getStackPointer() - 64, strlen(refRead));
+  std::vector<char> dataRead =
+      getMemoryData(process_->getStackPointer() - 64, strlen(refRead));
   for (size_t i = 0; i < strlen(refRead); i++) {
     EXPECT_EQ(dataRead[i], refRead[i]) << "at index i=" << i << '\n';
   }
@@ -649,7 +651,8 @@ TEST_P(Syscall, readlinkat) {
   )");
 
   EXPECT_EQ(getGeneralRegister<int64_t>(0), reference.size());
-  std::vector<char> data = getMemoryData(process_->getHeapStart() + 15, reference.size());
+  std::vector<char> data =
+      getMemoryData(process_->getHeapStart() + 15, reference.size());
   for (size_t i = 0; i < reference.size(); i++) {
     EXPECT_EQ(data[i], reference.c_str()[i]) << "at index i=" << i << '\n';
   }
@@ -1052,6 +1055,34 @@ TEST_P(Syscall, clock_gettime) {
             nanosecondsMono);
 }
 
+TEST_P(Syscall, futex_wake) {
+  // The futex call will wake 0 threads as there are no threads currently
+  // sleeping on the futex.
+  RUN_AARCH64(R"(
+    # mmap(addr=NULL, length=4, prot=3, flags=34, fd=-1, offset=0)
+    mov x0, #0
+    mov x1, #4
+    mov x2, #3
+    mov x3, #34
+    mov x4, #-1
+    mov x5, #0
+    mov x8, #222
+    svc #0
+    mov x9, x0
+
+    # futex(uaddr=<Register[x9]>, futex_op=FUTEX_WAKE, val=1, const struct* timespec=NULL)
+    mov x0, x9
+    mov x1, #1
+    mov x2, #1
+    mov x3, #0
+    mov x8, #98
+    svc #0
+        
+    mov x10, x0
+  )");
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 0);
+}
+
 // TODO: tests only test errored instances of using sched_setaffinity due to
 // omitted functionality. Redo test once functionality is implemented
 TEST_P(Syscall, sched_setaffinity) {
@@ -1153,24 +1184,29 @@ TEST_P(Syscall, uname) {
   std::vector<char> data = getMemoryData(process_->getHeapStart(), 325);
   const char sysname[] = "Linux";
   size_t counter = 0;
-  for (size_t i = counter; i < strlen(sysname); i++) EXPECT_EQ(data[i], sysname[i]);
+  for (size_t i = counter; i < strlen(sysname); i++)
+    EXPECT_EQ(data[i], sysname[i]);
 
   // Add 65 to data pointer for reserved length of each string field in Linux
   counter += 65;
   const char nodename[] = "simeng.hpc.cs.bris.ac.uk";
-  for (size_t i = counter; i < strlen(nodename); i++) EXPECT_EQ(data[i], nodename[i]);
+  for (size_t i = counter; i < strlen(nodename); i++)
+    EXPECT_EQ(data[i], nodename[i]);
 
   counter += 65;
   const char release[] = "4.14.0";
-  for (size_t i = counter; i < strlen(release); i++) EXPECT_EQ(data[i], release[i]);
+  for (size_t i = counter; i < strlen(release); i++)
+    EXPECT_EQ(data[i], release[i]);
 
   counter += 65;
   const char version[] = "#1 SimEng Mon Apr 29 16:28:37 UTC 2019";
-  for (size_t i = counter; i < strlen(version); i++) EXPECT_EQ(data[i], version[i]);
+  for (size_t i = counter; i < strlen(version); i++)
+    EXPECT_EQ(data[i], version[i]);
 
   counter += 65;
   const char machine[] = "aarch64";
-  for (size_t i = counter; i < strlen(machine); i++) EXPECT_EQ(data[i], machine[i]);
+  for (size_t i = counter; i < strlen(machine); i++)
+    EXPECT_EQ(data[i], machine[i]);
 }
 
 TEST_P(Syscall, getrusage) {
@@ -1530,8 +1566,8 @@ TEST_P(Syscall, mmap) {
   uint64_t mmapStart = process_->getMmapStart();
   uint64_t pageSize = process_->getPageSize();
   EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize);
-  EXPECT_EQ(getGeneralRegister<int64_t>(10), mmapStart - 2*pageSize);
-  EXPECT_EQ(getGeneralRegister<int64_t>(11), mmapStart - 3*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), mmapStart - 2 * pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(11), mmapStart - 3 * pageSize);
 
   // Test for mmap allocation between two previous allocations
   RUN_AARCH64(R"(
@@ -1616,12 +1652,12 @@ TEST_P(Syscall, mmap) {
   mmapStart = process_->getMmapStart();
   pageSize = process_->getPageSize();
   EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize);
-  EXPECT_EQ(getGeneralRegister<int64_t>(10), mmapStart - 2*pageSize);
-  EXPECT_EQ(getGeneralRegister<int64_t>(11), mmapStart - 3*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), mmapStart - 2 * pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(11), mmapStart - 3 * pageSize);
   EXPECT_EQ(getGeneralRegister<int64_t>(12), 0);
-  EXPECT_EQ(getGeneralRegister<int64_t>(13), mmapStart - 5*pageSize);
-  EXPECT_EQ(getGeneralRegister<int64_t>(14), mmapStart - 2*pageSize);
-  EXPECT_EQ(getGeneralRegister<int64_t>(15), mmapStart - 6*pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(13), mmapStart - 5 * pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(14), mmapStart - 2 * pageSize);
+  EXPECT_EQ(getGeneralRegister<int64_t>(15), mmapStart - 6 * pageSize);
 }
 
 TEST_P(Syscall, mmap_full) {
@@ -1702,14 +1738,66 @@ TEST_P(Syscall, getrandom) {
   EXPECT_EQ(allMatch, false);
 }
 
+TEST_P(Syscall, file_pread) {
+  const char filepath[] = SIMENG_AARCH64_TEST_ROOT "/data/input.txt";
+
+  // Reserve 100 bytes for input read from file
+  initialHeapData_.resize(100 + strlen(filepath) + 1);
+
+  // Copy filepath to heap
+  memcpy(initialHeapData_.data() + 100, filepath, strlen(filepath) + 1);
+
+  RUN_AARCH64(R"(
+    # Get heap address
+    mov x0, 0
+    mov x8, 214
+    svc #0
+    mov x20, x0
+    # <input> = openat(AT_FDCWD, filepath, O_RDONLY, S_IRUSR)
+    mov x0, -100
+    add x1, x20, 100
+    mov x2, 0x0000
+    mov x3, 400
+    mov x8, #56
+    svc #0
+    mov x21, x0
+    # pread(fd=<input>, buf=x0, count=10, offset=0)
+    mov x0, x21
+    mov x1, x20
+    mov x2, #10
+    mov x3, #0
+    mov x8, #67
+    svc #0
+    # pread(fd=<input>, buf=x0+10, count=16, offset=10)
+    mov x0, x21
+    add x1, x1, #10
+    mov x2, #16
+    mov x3, #10
+    mov x8, #67
+    svc #0
+    # close(fd=<input>)
+    mov x0, x21
+    mov x8, #57
+    svc #0
+  )");
+
+  // Check result of read operations
+  const char reference[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  uint64_t paddr = process_->translate(process_->getHeapStart());
+  auto data = getMemoryData(paddr, sizeof(reference));
+  for (int i = 0; i < sizeof(reference); i++) {
+    EXPECT_EQ(data[i], reference[i]) << "at index i=" << i << '\n';
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(
     AArch64, Syscall,
-    ::testing::Values(std::make_tuple(EMULATION, "{}"),
-                      std::make_tuple(INORDER, "{}"),
-                      std::make_tuple(OUTOFORDER,
-                                      "{Memory-Hierarchy: "
-                                      "{DRAM: "
-                                      "{Interface-Type: Fixed, Access-Latency: 4}}}")),
+    ::testing::Values(
+        std::make_tuple(EMULATION, "{}"), std::make_tuple(INORDER, "{}"),
+        std::make_tuple(OUTOFORDER,
+                        "{Memory-Hierarchy: "
+                        "{DRAM: "
+                        "{Interface-Type: Fixed, Access-Latency: 4}}}")),
     paramToString);
 
 }  // namespace
