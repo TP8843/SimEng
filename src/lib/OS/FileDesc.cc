@@ -17,12 +17,13 @@ FileDescArray::FileDescArray() {
   numFds_ = 3;
 }
 
-void FileDescArray::validateVfd(int vfd) const {
-  if (vfd < 0 || vfd > MAX_FD_NUM) {
+bool FileDescArray::validateVfd(int vfd) const {
+  if (vfd < 0 || static_cast<uint64_t>(vfd) >= MAX_FD_NUM) {
     std::cerr << "[SimEng:FileDescArray] Invalid virtual file descriptor: "
               << vfd << std::endl;
-    std::exit(1);
+    return false;
   }
+  return true;
 }
 
 int FileDescArray::allocateFDEntry(int dirfd, const char* filename, int flags,
@@ -35,7 +36,7 @@ int FileDescArray::allocateFDEntry(int dirfd, const char* filename, int flags,
     std::exit(1);
   }
 
-  for (int i = 0; fdarr_.max_size(); i++) {
+  for (size_t i = 0; i < fdarr_.max_size(); i++) {
     if (!fdarr_[i].isValid()) {
       int fd = ::openat(dirfd, filename, flags, mode);
       if (fd == -1) {
@@ -71,7 +72,9 @@ int FileDescArray::allocateFDEntry(int dirfd, const char* filename, int flags,
 }
 
 const FileDescEntry& FileDescArray::getFDEntry(int vfd) const {
-  validateVfd(vfd);
+  if (!validateVfd(vfd)) {
+    return invalidEntry_;
+  }
   if (!fdarr_[vfd].isValid()) {
     std::cerr << "[SimEng:FileDescArray] Virtual file descriptor (" << vfd
               << ") does not correspond to a file "
@@ -82,18 +85,21 @@ const FileDescEntry& FileDescArray::getFDEntry(int vfd) const {
 }
 
 int FileDescArray::removeFDEntry(int vfd) {
-  validateVfd(vfd);
+  if (!validateVfd(vfd)) {
+    return -EBADF;
+  }
+
   FileDescEntry entry = fdarr_[vfd];
   if (!entry.isValid()) {
     std::cerr << "[SimEng:FileDescArray] Virtual file descriptor does not "
                  "correspond to a file descriptor. "
               << vfd << std::endl;
-    return EBADF;
+    return -EBADF;
   }
   if (close(entry.getFd()) == -1) {
     std::cerr << "[SimEng:FileDescArray] Error closing file with filename:  "
               << entry.getFilename() << std::endl;
-    return EBADF;
+    return -EBADF;
   }
 
   // Here all properties of the FileDescEntry are reset to default values and
@@ -102,7 +108,7 @@ int FileDescArray::removeFDEntry(int vfd) {
     std::cerr << "[SimEng:FileDescArray] Error occured while replacing "
                  "FileDescEntry"
               << std::endl;
-    return EBADF;
+    return -EBADF;
   }
   // std::cout << "[SimEng:FileDescArray] Closing file with vfd " << vfd
   //           << " and fd " << fd << std::endl;

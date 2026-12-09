@@ -20,7 +20,7 @@ using namespace OS::defaults;
 class FileDescEntry {
  public:
   /** This constructor creates an empty file descriptor. */
-  FileDescEntry(){};
+  FileDescEntry() {};
 
   /** This constructor creates a file descriptor with a valid host fd. */
   FileDescEntry(int fd, int vfd, int flags, std::string filename)
@@ -98,11 +98,15 @@ class FileDescArray {
   /** Array which holds FileDescEntry(s) */
   std::array<FileDescEntry, MAX_FD_NUM> fdarr_;
 
+  /** Invalid FileDescEntry used to indicate an invalid virtual file descriptor.
+   */
+  FileDescEntry invalidEntry_;
+
   /** Number of FileDescEntry(s) in fdarr_ */
   uint64_t numFds_ = 0;
 
   /** Member function which validates the virtual file descriptor. */
-  void validateVfd(int vfd) const;
+  bool validateVfd(int vfd) const;
 };
 }  // namespace OS
 }  // namespace simeng

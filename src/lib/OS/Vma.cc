@@ -40,12 +40,27 @@ HostFileMMap HostBackedFileMMaps::mapfd(int fd, size_t len, off_t offset) {
               << fd << std::endl;
     std::exit(1);
   }
+
+  // An empty file - return anonymous-like VMA with no file
+  // data, and no host mapping to clean up.
+  // TODO: Linux would give SIGBUS on read access to an empty file mmap.
+  if (fstatFileSize == 0)
+    return HostFileMMap(fd, nullptr, nullptr, 0, 0, offset);
+
   // Always pass offset 0 as it must be aligned to host page size, which can
   // differ (i.e. MacOS has page size of 16KiB).
   uint64_t effFileMapLen = fstatFileSize > len ? len : fstatFileSize;
   if (effFileMapLen > (fstatFileSize - offset))
     effFileMapLen = fstatFileSize - offset;
+
   void* filemmap = mmap(NULL, fstatFileSize, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (filemmap == MAP_FAILED) {
+    std::cerr << "[SimEng:HostBackedFileMMaps] Host mmap failed for file "
+                 "descriptor: "
+              << fd << std::endl;
+    std::exit(1);
+  }
+
   // Add offset to pointer manually
   char* offsettedPtr = (char*)filemmap + offset;
   void* newPtr = (void*)offsettedPtr;
