@@ -634,6 +634,88 @@ TEST_P(Syscall, file_write) {
   EXPECT_EQ(strncmp(str, outdata, 14), 0);
 }
 
+// Test that -EBADF is returned for unused, negative, and out-of-range file
+// descriptors, without modifying the buffer.
+TEST_P(Syscall, invalidFileDescriptor) {
+  initialHeapData_.assign(16, 'X');
+
+  RUN_RISCV(R"(
+    # Get heap address
+    li a0, 0
+    li a7, 214
+    ecall
+    mv t0, a0
+
+    # read(fd, buf=heap, count=4)
+    li a0, 1000
+    mv a1, t0
+    li a2, 4
+    li a7, 63
+    ecall
+    mv x20, a0
+    
+    li a0, -1
+    mv a1, t0
+    li a2, 4
+    li a7, 63
+    ecall
+    mv x21, a0
+
+    li a0, 5000
+    mv a1, t0
+    li a2, 4
+    li a7, 63
+    ecall
+    mv x22, a0
+
+    # write(fd, buf=heap, count=4)
+    li a0, 1000
+    mv a1, t0
+    li a2, 4
+    li a7, 64
+    ecall
+    mv x23, a0
+
+    li a0, -1
+    mv a1, t0
+    li a2, 4
+    li a7, 64
+    ecall
+    mv x24, a0
+
+    li a0, 5000
+    mv a1, t0
+    li a2, 4
+    li a7, 64
+    ecall
+    mv x25, a0
+
+    # close(fd)
+    li a0, 1000
+    li a7, 57
+    ecall
+    mv x26, a0
+
+    li a0, -1
+    li a7, 57
+    ecall
+    mv x27, a0
+
+    li a0, 5000
+    li a7, 57
+    ecall
+    mv x28, a0
+  )");
+
+  for (uint8_t reg = 20; reg <= 28; reg++) {
+    EXPECT_EQ(getGeneralRegister<int64_t>(reg), -EBADF) << "x" << +reg;
+  }
+
+  // Check the failed reads didn't modify the buffer
+  std::vector<char> data = getMemoryData(process_->getHeapStart(), 16);
+  EXPECT_EQ(data, std::vector<char>(16, 'X'));
+}
+
 // Tests that writing to the standard out file descriptor functions correctly
 TEST_P(Syscall, stdout) {
   const char str[] = "Hello, World!\n";
