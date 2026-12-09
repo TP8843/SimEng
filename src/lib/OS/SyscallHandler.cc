@@ -1,6 +1,7 @@
 #include "simeng/OS/SyscallHandler.hh"
 
 #include <signal.h>
+
 #include <cerrno>
 
 #ifdef __MACH__
@@ -95,7 +96,9 @@ void SyscallHandler::handleSyscall() {
           return concludeSyscall(stateChange);
         }
 
-        int64_t bytesRemaining = std::string(path).length();
+        // Add null terminator to path string (+1)
+        int64_t bytesRemaining = std::string(path).length() + 1;
+
         // Get pointer and size of the buffer
         uint64_t iDst = bufPtr;
         uint64_t iLength = bytesRemaining;
@@ -853,13 +856,18 @@ void SyscallHandler::handleSyscall() {
       stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {0ull}};
       std::array<uint64_t, 14> sysInfoVals;
       std::fill(sysInfoVals.begin(), sysInfoVals.end(), 0);
+
+      // procs is 16-bit and mem_unit is 32-bit but are treated as 64-bit
+      // to preserve padding in the sysinfo struct
       std::array<uint8_t, 14> sysInfoValsSizes = {8, 8, 8, 8, 8, 8, 8,
-                                                  8, 8, 8, 2, 8, 8, 4};
+                                                  8, 8, 8, 8, 8, 8, 8};
       // Populate those entries within the sysinfo struct which are currently
       // supported within SimEng
       sysInfoVals[0] = OS_->getSystemTimer() / 1e9;
       sysInfoVals[4] = memory_->getMemorySize();
       sysInfoVals[10] = OS_->getNumProcesses();
+      sysInfoVals[13] = 1;  // mem_unit: totalram etc. are in bytes
+
       // Add the sysinfo struct entries to stateChange in the correct order
       for (int val = 0; val < sysInfoVals.size(); val++) {
         uint8_t valSize = sysInfoValsSizes[val];
@@ -1030,9 +1038,11 @@ void SyscallHandler::handleSyscall() {
 
       // Slice the buffer into <= 256-byte chunks for writing
       for (size_t i = 0; i < buflen; i += 256) {
-          uint16_t size = std::min<uint64_t>(buflen - i, 256);
-          stateChange.memoryAddresses.push_back({bufPtr + i, size});
-          stateChange.memoryAddressValues.push_back(RegisterValue(buf.data() + i, size));      }
+        uint16_t size = std::min<uint64_t>(buflen - i, 256);
+        stateChange.memoryAddresses.push_back({bufPtr + i, size});
+        stateChange.memoryAddressValues.push_back(
+            RegisterValue(buf.data() + i, size));
+      }
 
       break;
     }
@@ -1644,7 +1654,7 @@ int64_t SyscallHandler::mmap(uint64_t addr, size_t length, int prot, int flags,
   if ((flags & syscalls::mmap::flags::SIMENG_MAP_FIXED) && addr < PAGE_SIZE) {
     std::cerr << "[SimEng:SyscallHandler:" << currentInfo_.threadId
               << "] Start address given to mmap is less than mmap_min_addr: "
-                 << addr << std::endl;
+              << addr << std::endl;
     return -1;
   }
 

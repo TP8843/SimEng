@@ -131,6 +131,10 @@ class RegressionTest
     return mem;
   }
 
+  uint64_t getMemorySize() const {
+    return memory_->getMemorySize();
+  }
+
   /** The initial data to populate the heap with. */
   std::vector<char> initialHeapData_;
 

@@ -17,6 +17,33 @@ using Syscall = RISCVRegressionTest;
 /** The maximum size of a filesystem path. */
 static const size_t LINUX_PATH_MAX = 4096;
 
+TEST_P(Syscall, getcwd) {
+  initialHeapData_.assign(LINUX_PATH_MAX, 'X');
+
+  RUN_RISCV(R"(
+    # Get heap address
+    li a0, 0
+    li a7, 214
+    ecall
+
+    # getcwd(buf=heap, size=4096)
+    mv a0, a0
+    li a1, 4096
+    li a7, 17
+    ecall
+  )");
+
+  std::string path = std::filesystem::current_path();
+  std::vector<char> getcwd =
+      getMemoryData(process_->getHeapStart(), path.size() + 1);
+
+  size_t i = 0;
+  for (; i < path.size(); i++) {
+    EXPECT_EQ(getcwd[i], path[i]) << "at index " << i << std::endl;
+  }
+  EXPECT_EQ(getcwd[i], '\0') << "at index " << i << std::endl;
+}
+
 TEST_P(Syscall, ioctl) {
   // TIOCGWINSZ: test it returns zero and sets the output to anything
   initialHeapData_.resize(8);
@@ -1349,7 +1376,48 @@ TEST_P(Syscall, getegid) {
   EXPECT_EQ(getGeneralRegister<int64_t>(10), 0);
 }
 
-// TODO: write sysinfo test
+TEST_P(Syscall, sysinfo) {
+  // Prefill heap to ensure full sysinfo struct is outputted
+  initialHeapData_.assign(200, 'X');
+  
+  RUN_RISCV(R"(
+    # Get heap address
+    li a0, 0
+    li a7, 214
+    ecall
+    mv t0, a0 
+
+    # syscall(addr)
+    mv a0, t0
+    li a7, 179
+    ecall
+  )");
+
+  // Check returned 0
+  EXPECT_EQ(getGeneralRegister<uint64_t>(10), 0);
+
+  // Check outputted sysinfo struct
+  // The size of the sysinfo struct within SimEng is 102 bytes
+  std::array<char, 112> reference;
+  std::fill(reference.begin(), reference.end(), 0);
+
+  uint64_t totalram = getMemorySize();
+
+  // Most values in the returned sysinfo struct will be 0, excluding:
+  // - totalram = memory_->getMemorySize()
+  // - procs = 1 (0x01)
+  // - mem_unit = 1 (0x01)
+  // Populate reference with those non-zero entries
+  memcpy(&reference[32], &totalram, sizeof(totalram));
+  reference[80] = 0x01;
+  reference[104] = 0x01;
+
+  auto data = getMemoryData(process_->getHeapStart(), reference.size());
+  for (int i = 0; i < reference.size(); i++) {
+    EXPECT_EQ(data[i], reference[i]) << "at index i=" << i << '\n';
+  }
+}
+
 // TODO: write shutdown test
 
 TEST_P(Syscall, mprotect) {

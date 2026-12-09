@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -18,6 +19,33 @@ using Syscall = AArch64RegressionTest;
 
 /** The maximum size of a filesystem path. */
 static const size_t LINUX_PATH_MAX = 4096;
+
+TEST_P(Syscall, getcwd) {
+  initialHeapData_.assign(LINUX_PATH_MAX, 'X');
+
+  RUN_AARCH64(R"(
+    # Get heap address
+    mov x0, 0
+    mov x8, 214
+    svc #0
+
+    # getcwd(buf=heap, size=4096)
+    mov x0, x0
+    mov x1, 4096
+    mov x8, #17
+    svc #0
+  )");
+
+  std::string path = std::filesystem::current_path();
+  std::vector<char> getcwd =
+      getMemoryData(process_->getHeapStart(), path.size() + 1);
+
+  size_t i = 0;
+  for (; i < path.size(); i++) {
+    EXPECT_EQ(getcwd[i], path[i]) << "at index " << i << std::endl;
+  }
+  EXPECT_EQ(getcwd[i], '\0') << "at index " << i << std::endl;
+}
 
 TEST_P(Syscall, ioctl) {
   // TIOCGWINSZ: test it returns zero and sets the output to anything
@@ -1330,7 +1358,49 @@ TEST_P(Syscall, getegid) {
   EXPECT_EQ(getGeneralRegister<int64_t>(0), 0);
 }
 
-// TODO: write sysinfo test
+TEST_P(Syscall, sysinfo) {
+  // Prefill heap to ensure full sysinfo struct is outputted
+  initialHeapData_.assign(200, 'X');
+
+  RUN_AARCH64(R"(
+    # Get heap address
+    mov x0, 0
+    mov x8, 214
+    svc #0
+    mov x20, x0
+
+    # syscall(addr)
+    mov x0, x20
+    mov x8, #179
+    svc #0
+    mov x21, x0
+  )");
+
+  // Check returned 0
+  EXPECT_EQ(getGeneralRegister<uint64_t>(21), 0);
+
+  // Check outputted sysinfo struct
+  // The size of the sysinfo struct within SimEng is 102 bytes
+  std::array<char, 112> reference;
+  std::fill(reference.begin(), reference.end(), 0);
+
+  uint64_t totalram = getMemorySize();
+
+  // Most values in the returned sysinfo struct will be 0, excluding:
+  // - totalram = memory_->getMemorySize()
+  // - procs = 1 (0x01)
+  // - mem_unit = 1 (0x01)
+  // Populate reference with those non-zero entries
+  memcpy(&reference[32], &totalram, sizeof(totalram));
+  reference[80] = 0x01;
+  reference[104] = 0x01;
+
+  auto data = getMemoryData(process_->getHeapStart(), reference.size());
+  for (int i = 0; i < reference.size(); i++) {
+    EXPECT_EQ(data[i], reference[i]) << "at index i=" << i << '\n';
+  }
+}
+
 // TODO: write shutdown test
 
 TEST_P(Syscall, mprotect) {
