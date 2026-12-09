@@ -26,6 +26,8 @@ set(TEST_SOURCES
     memory/MemRegionTest.cc
     memory/VmaTest.cc
     memory/SimpleMemTest.cc
+    os/PageFrameAllocatorTest.cc
+    os/PageTableTest.cc
     ArchitecturalRegisterFileSetTest.cc
     ElfTest.cc
     GenericPredictorTest.cc
