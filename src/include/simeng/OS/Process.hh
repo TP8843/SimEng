@@ -2,11 +2,13 @@
 
 #include <sys/resource.h>
 
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
-#include <filesystem>
 
 #include "simeng/Elf.hh"
 #include "simeng/OS/Constants.hh"
@@ -135,14 +137,14 @@ class Process {
     assert(commandLine.size() > 0);
 
     // Resolve canonical path to executable
-    std::error_code ec;
-    std::string realPath = std::filesystem::canonical(commandLine[0], ec).string();
-    if (ec) {
+    char* realPath = realpath(commandLine[0].c_str(), nullptr);
+    if (realPath == nullptr) {
       std::cerr << "[SimEng:Process] Cannot resolve executable path '"
-                << commandLine[0] << "': " << ec.message() << std::endl;
+                << commandLine[0] << "': " << std::strerror(errno) << std::endl;
       std::exit(1);
     }
     path_ = realPath;
+    free(realPath);
 
     // Parse the Elf file.
     Elf elf(commandLine[0]);

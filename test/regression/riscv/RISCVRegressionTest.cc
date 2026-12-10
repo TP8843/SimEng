@@ -1,7 +1,5 @@
 #include "RISCVRegressionTest.hh"
 
-#include <filesystem>
-
 #include "simeng/SpecialFileDirGen.hh"
 #include "simeng/arch/riscv/Architecture.hh"
 #include "simeng/arch/riscv/OperandBypassMaps/AllToAllBypassMap.hh"
@@ -26,9 +24,7 @@ class SpecialFilesEnvironment : public ::testing::Environment {
     );
     simeng::SpecialFileDirGen().GenerateSFDir();
   }
-  void TearDown() override {
-    std::filesystem::remove_all(baseDir_);
-  }
+  void TearDown() override { removeAll(baseDir_); }
 
  private:
    std::string baseDir_;

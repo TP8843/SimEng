@@ -24,9 +24,7 @@ class SpecialFilesEnvironment : public ::testing::Environment {
     );
     simeng::SpecialFileDirGen().GenerateSFDir();
   }
-  void TearDown() override {
-    std::filesystem::remove_all(baseDir_);
-  }
+  void TearDown() override { removeAll(baseDir_); }
 
  private:
    std::string baseDir_;

@@ -3,7 +3,6 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#include <filesystem>
 
 #include <cstring>
 #include <fstream>
@@ -34,7 +33,9 @@ TEST_P(Syscall, getcwd) {
     ecall
   )");
 
-  std::string path = std::filesystem::current_path();
+  char cwd[LINUX_PATH_MAX];
+  ASSERT_NE(::getcwd(cwd, sizeof(cwd)), nullptr);
+  std::string path = cwd;
   std::vector<char> getcwd =
       getMemoryData(process_->getHeapStart(), path.size() + 1);
 

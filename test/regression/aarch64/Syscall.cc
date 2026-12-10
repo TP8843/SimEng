@@ -6,7 +6,6 @@
 
 #include <cerrno>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -36,7 +35,9 @@ TEST_P(Syscall, getcwd) {
     svc #0
   )");
 
-  std::string path = std::filesystem::current_path();
+  char cwd[LINUX_PATH_MAX];
+  ASSERT_NE(::getcwd(cwd, sizeof(cwd)), nullptr);
+  std::string path = cwd;
   std::vector<char> getcwd =
       getMemoryData(process_->getHeapStart(), path.size() + 1);
 

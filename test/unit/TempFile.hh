@@ -2,16 +2,18 @@
 
 #include <unistd.h>
 
-#include <filesystem>
+#include <cstdlib>
+#include <string>
 
 /** Creates a uniquely named file with the given contents; deleted on
  * destruction. Safe under ctest -j (no shared paths). */
 class TempFile {
  public:
   explicit TempFile(const std::string& contents) {
-    std::string tmpl =
-        (std::filesystem::temp_directory_path() / "simeng-test-XXXXXX")
-            .string();
+    const char* dir = std::getenv("TMPDIR");
+    std::string tmpl = std::string(dir && *dir ? dir : "/tmp");
+    if (tmpl.back() != '/') tmpl += '/';
+    tmpl += "simeng-test-XXXXXX";
     int fd = mkstemp(tmpl.data());
     if (fd == -1) std::abort();
 

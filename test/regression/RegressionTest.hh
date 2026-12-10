@@ -1,5 +1,8 @@
 #pragma once
 
+#include <ftw.h>
+
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,6 +55,17 @@
 
 /** The different types of core model that can be used in tests. */
 enum CoreType { EMULATION, INORDER, OUTOFORDER };
+
+/** Recursively delete 'path' (files and directories, without following
+ * symlinks). */
+inline void removeAll(const std::string& path) {
+  nftw(
+      path.c_str(),
+      [](const char* fpath, const struct stat*, int, struct FTW*) {
+        return std::remove(fpath);
+      },
+      16, FTW_DEPTH | FTW_PHYS);
+}
 
 /** The base class for all regression tests.
  *
