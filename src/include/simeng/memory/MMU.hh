@@ -159,7 +159,7 @@ class MMU {
 
   /** Method used to buffer data requests to memory. */
   void issueRequest(std::unique_ptr<MemPacket> request,
-                    uint64_t delayedTranslation = -1);
+                    uint64_t delayedTranslation = std::numeric_limits<uint64_t>::max());
 
   /** Returns true if unsigned overflow occurs. */
   bool unsignedOverflow(uint64_t a, uint64_t b) const {

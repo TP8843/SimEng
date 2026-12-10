@@ -335,7 +335,7 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
 
   // Generate requests
   uint16_t orderId = 0;
-  for (int i = 0; i < targets.size(); i++) {
+  for (size_t i = 0; i < targets.size(); i++) {
     if (!uop->hasData(i)) {
       createReadMemPackets(targets[i], memPkts, reqIds_, orderId);
       orderId++;
@@ -343,7 +343,7 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
   }
   // Set MemPackets to be atomic if uop is an atomic operation
   if (uop->isLoadReserved()) {
-    for (int i = 0; i < memPkts.size(); i++) {
+    for (size_t i = 0; i < memPkts.size(); i++) {
       memPkts[i]->markAsAtomic();
     }
   }
@@ -361,7 +361,7 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
   uop->setCycleMemSent(ticks_);
 
   // Match or create MSHR for CLs accessed
-  for (int i = 0; i < memPkts.size(); i++) {
+  for (size_t i = 0; i < memPkts.size(); i++) {
     uint64_t cl = downAlign(memPkts[i]->vaddr_, cacheLineWidth_);
     if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
       l1MSHRs_[cl] = {false, {}, 0, ticks_};
@@ -562,7 +562,7 @@ requestSuccess MMU::requestWrite(const std::shared_ptr<Instruction>& uop,
   assert(data.size() == targets.size() &&
          "[SimEng:MMU] Number of addresses does not match the number of data "
          "elements to write.");
-  for (int i = 0; i < targets.size(); i++) {
+  for (size_t i = 0; i < targets.size(); i++) {
     const auto& target = targets[i];
     // Format data
     const char* wdata = data[i].getAsVector<char>();
@@ -572,7 +572,7 @@ requestSuccess MMU::requestWrite(const std::shared_ptr<Instruction>& uop,
   }
   // Mark MemPackets to be atomic if uop is an atomic operation
   if (uop->isStoreCond()) {
-    for (int i = 0; i < loadsStores_[STR].back().size(); i++) {
+    for (size_t i = 0; i < loadsStores_[STR].back().size(); i++) {
       loadsStores_[STR].back()[i]->markAsAtomic();
     }
   }
@@ -582,7 +582,7 @@ requestSuccess MMU::requestWrite(const std::shared_ptr<Instruction>& uop,
   inFlightRequests_.back()->totalPacketsRemaining_ = totalReqs;
 
   // Match or create MSHR for CLs accessed
-  for (int i = 0; i < loadsStores_[STR].back().size(); i++) {
+  for (size_t i = 0; i < loadsStores_[STR].back().size(); i++) {
     uint64_t cl =
         downAlign(loadsStores_[STR].back()[i]->vaddr_, cacheLineWidth_);
     if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
@@ -676,7 +676,7 @@ requestSuccess MMU::requestWrite(
                         0);
   // Mark MemPackets to be untimed if bypassing restrictions
   if (bypassRestrictions) {
-    for (int i = 0; i < loadsStores_[STR].back().size(); i++) {
+    for (size_t i = 0; i < loadsStores_[STR].back().size(); i++) {
       loadsStores_[STR].back()[i]->markAsUntimed();
     }
   }
@@ -686,7 +686,7 @@ requestSuccess MMU::requestWrite(
   inFlightRequests_.back()->totalPacketsRemaining_ = totalReqs;
 
   // Match or create MSHR for CLs accessed
-  for (int i = 0; i < loadsStores_[STR].back().size(); i++) {
+  for (size_t i = 0; i < loadsStores_[STR].back().size(); i++) {
     uint64_t cl =
         downAlign(loadsStores_[STR].back()[i]->vaddr_, cacheLineWidth_);
     if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
@@ -752,7 +752,7 @@ requestSuccess MMU::requestWrite(const MemoryAccessTarget& target,
     loadsStores_[STR].back()[i]->markAsUntimed();
 
   // Match or create MSHR for CLs accessed
-  for (int i = 0; i < loadsStores_[STR].back().size(); i++) {
+  for (size_t i = 0; i < loadsStores_[STR].back().size(); i++) {
     uint64_t cl =
         downAlign(loadsStores_[STR].back()[i]->vaddr_, cacheLineWidth_);
     if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
@@ -945,13 +945,13 @@ void MMU::supplyDelayedTranslation(uint64_t vaddr, uint64_t paddr) {
     // Check for translation failure
     uint64_t faultCode = simeng::OS::masks::faults::getFaultCode(paddr);
     if (faultCode == simeng::OS::masks::faults::pagetable::DATA_ABORT) {
-      for (int i = 0; i < it->second.size(); i++) {
+      for (size_t i = 0; i < it->second.size(); i++) {
         it->second[i]->markAsFaulty();
         port_->recieve(std::move(it->second[i]));
       }
     } else {
       // Release MemPacket back to loadsStores_
-      for (int i = 0; i < it->second.size(); i++) {
+      for (size_t i = 0; i < it->second.size(); i++) {
         uint8_t idx = it->second[i]->isRead() ? LD : STR;
         loadsStores_[idx].push_back({});
         loadsStores_[idx].back().push_back(std::move(it->second[i]));
@@ -962,7 +962,7 @@ void MMU::supplyDelayedTranslation(uint64_t vaddr, uint64_t paddr) {
 
   auto itI = pendingInsnRequests_.find(alignedVaddr);
   if (itI != pendingInsnRequests_.end()) {
-    for (int i = 0; i < itI->second.size(); i++) {
+    for (size_t i = 0; i < itI->second.size(); i++) {
       itI->second[i]->setPendingTranslation(pendingState::COMPLETE);
     }
     pendingInsnRequests_.erase(itI);
@@ -970,7 +970,7 @@ void MMU::supplyDelayedTranslation(uint64_t vaddr, uint64_t paddr) {
 
   auto itM = pendingMemRequests_.find(alignedVaddr);
   if (itM != pendingMemRequests_.end()) {
-    for (int i = 0; i < itM->second.size(); i++) {
+    for (size_t i = 0; i < itM->second.size(); i++) {
       itM->second[i]->pendingTranslation_ = pendingState::COMPLETE;
     }
     pendingMemRequests_.erase(itM);
@@ -1153,7 +1153,7 @@ void MMU::issueRequest(std::unique_ptr<MemPacket> request,
               << std::hex << request->vaddr_ << std::dec << std::endl;
 
   // TLB miss and consult the page table.
-  uint64_t paddr = (delayedTranslation != -1)
+  uint64_t paddr = (delayedTranslation != std::numeric_limits<uint64_t>::max())
                        ? delayedTranslation
                        : translate_(request->vaddr_, tid_, false);
   uint64_t faultCode = simeng::OS::masks::faults::getFaultCode(paddr);
@@ -1355,7 +1355,7 @@ void MMU::supplyLoadInsnData(const uint64_t rId) {
   // } else {
   //   insn->setmissedCache(false);
   // }
-  for (int i = 0; i < packets.size(); i++) {
+  for (size_t i = 0; i < packets.size(); i++) {
     // Get vector containing all packets associated to a single target
     auto& pktVec = packets[i];
     assert(pktVec.size() > 0 &&
@@ -1373,7 +1373,7 @@ void MMU::supplyLoadInsnData(const uint64_t rId) {
     uint16_t mergedSize = pktVec[0]->size_;
     bool isFaulty = false;
     // Loop over any remaining packets due to a split
-    for (int j = 1; j < pktVec.size(); j++) {
+    for (size_t j = 1; j < pktVec.size(); j++) {
       if (pktVec[j]->isFaulty()) {
         // If faulty, return no data. This signals a data abort.
         insn->supplyData(addr, RegisterValue());

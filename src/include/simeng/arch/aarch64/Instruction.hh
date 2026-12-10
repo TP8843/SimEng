@@ -2,7 +2,7 @@
 
 #include <array>
 #include <iostream>
-#include <unordered_map>
+#include <cmath>
 
 #include "simeng/Instruction.hh"
 #include "simeng/arch/aarch64/InstructionGroups.hh"

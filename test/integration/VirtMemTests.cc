@@ -287,7 +287,7 @@ TEST_F(VirtMemTest, MultiplePageFaultMmapSyscallWithFileAndOffset) {
   auto data = memory_->getUntimedData(paddr, PAGE_SIZE);
   data.push_back('\0');
   std::string text = "";
-  for (int x = 0; x < PAGE_SIZE; x++) text += "1";
+  for (size_t x = 0; x < PAGE_SIZE; x++) text += "1";
   ASSERT_EQ(text, std::string(data.data()));
 
   paddr = process_->translate(vma.vmStart_ + PAGE_SIZE);
@@ -303,7 +303,7 @@ TEST_F(VirtMemTest, MultiplePageFaultMmapSyscallWithFileAndOffset) {
   data.push_back('\0');
 
   text = "";
-  for (int x = 0; x < PAGE_SIZE; x++) text += "2";
+  for (size_t x = 0; x < PAGE_SIZE; x++) text += "2";
   ASSERT_EQ(text, std::string(data.data()));
 }
 

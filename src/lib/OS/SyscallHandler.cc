@@ -102,7 +102,7 @@ void SyscallHandler::handleSyscall() {
         // Get pointer and size of the buffer
         uint64_t iDst = bufPtr;
         uint64_t iLength = bytesRemaining;
-        if (iLength > bytesRemaining) {
+        if (iLength > static_cast<uint64_t>(bytesRemaining)) {
           iLength = bytesRemaining;
         }
         bytesRemaining -= iLength;
@@ -230,7 +230,7 @@ void SyscallHandler::handleSyscall() {
         // Get pointer and size of the buffer
         uint64_t iDst = bufPtr;
         uint64_t iLength = bytesRemaining;
-        if (iLength > bytesRemaining) {
+        if (iLength > static_cast<uint64_t>(bytesRemaining)) {
           iLength = bytesRemaining;
         }
         bytesRemaining -= iLength;
@@ -275,7 +275,7 @@ void SyscallHandler::handleSyscall() {
         // Get pointer and size of the buffer
         uint64_t iDst = bufPtr;
         uint64_t iLength = bytesRemaining;
-        if (iLength > bytesRemaining) {
+        if (iLength > static_cast<uint64_t>(bytesRemaining)) {
           iLength = bytesRemaining;
         }
         bytesRemaining -= iLength;
@@ -356,7 +356,7 @@ void SyscallHandler::handleSyscall() {
           // Get pointer and size of the buffer
           uint64_t iDst = iovdata[i * 2 + 0];
           uint64_t iLength = iovdata[i * 2 + 1];
-          if (iLength > bytesRemaining) {
+          if (iLength > static_cast<uint64_t>(bytesRemaining)) {
             iLength = bytesRemaining;
           }
           bytesRemaining -= iLength;
@@ -453,7 +453,7 @@ void SyscallHandler::handleSyscall() {
         // Get pointer and size of the buffer
         uint64_t iDst = bufPtr;
         uint64_t iLength = bytesRemaining;
-        if (iLength > bytesRemaining) {
+        if (iLength > static_cast<uint64_t>(bytesRemaining)) {
           iLength = bytesRemaining;
         }
         bytesRemaining -= iLength;
@@ -726,7 +726,7 @@ void SyscallHandler::handleSyscall() {
                     << std::endl;
           idleOnComplete = true;
         } else {
-          if (proc->getTGID() == tgid) {
+          if (proc->getTGID() == static_cast<uint64_t>(tgid)) {
             idleOnComplete = (proc->status_ == procStatus::executing);
             OS_->terminateThread(tid);
             std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
@@ -869,7 +869,7 @@ void SyscallHandler::handleSyscall() {
       sysInfoVals[13] = 1;  // mem_unit: totalram etc. are in bytes
 
       // Add the sysinfo struct entries to stateChange in the correct order
-      for (int val = 0; val < sysInfoVals.size(); val++) {
+      for (size_t val = 0; val < sysInfoVals.size(); val++) {
         uint8_t valSize = sysInfoValsSizes[val];
         stateChange.memoryAddresses.push_back({infoPtr, valSize});
         stateChange.memoryAddressValues.push_back({sysInfoVals[val], valSize});
@@ -1104,7 +1104,7 @@ void SyscallHandler::readStringThen(char* buffer, uint64_t address,
 
     const char* data = memRead_.data.getAsVector<char>();
 
-    for (int i = 0; i < memRead_.data.size(); i++) {
+    for (size_t i = 0; i < memRead_.data.size(); i++) {
       buffer[i] = data[i];
       // std::cout << std::hex << data[i] << std::dec << std::endl;
       // End of string; call onwards
@@ -1279,7 +1279,7 @@ uint64_t SyscallHandler::getDirFd(int64_t dfd, std::string pathname) {
 std::string SyscallHandler::getSpecialFile(const std::string filename) {
   for (auto prefix : {"/dev/", "/proc/", "/sys/", "/etc/"}) {
     if (strncmp(filename.c_str(), prefix, strlen(prefix)) == 0) {
-      for (int i = 0; i < supportedSpecialFiles_.size(); i++) {
+      for (size_t i = 0; i < supportedSpecialFiles_.size(); i++) {
         if (filename.find(supportedSpecialFiles_[i]) != std::string::npos) {
           std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
                     << "] Using Special File: " << filename.c_str()
@@ -1866,11 +1866,12 @@ int64_t SyscallHandler::schedGetAffinity(pid_t pid, size_t cpusetsize,
   // cpusetsize
   //           << ", mask=" << mask << std::endl;
   if (mask != 0 &&
-      (pid == 0 || pid == OS_->getProcess(currentInfo_.threadId)->getTGID())) {
+      (pid == 0 || static_cast<uint64_t>(pid) ==
+                       OS_->getProcess(currentInfo_.threadId)->getTGID())) {
     // Return mask based on core count
     int64_t mask = 0;
-    for (int i = 0; i < coreCount_; i++) {
-      mask |= (1 << i);
+    for (uint64_t i = 0; i < coreCount_; i++) {
+      mask |= (1ull << i);
     }
     return mask;
   }

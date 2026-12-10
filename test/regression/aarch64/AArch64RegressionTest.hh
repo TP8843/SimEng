@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+
 #include "RegressionTest.hh"
 #include "simeng/arch/aarch64/Architecture.hh"
 #include "simeng/arch/aarch64/Instruction.hh"

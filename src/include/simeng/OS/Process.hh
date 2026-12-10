@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <filesystem>
 
 #include "simeng/Elf.hh"
 #include "simeng/OS/Constants.hh"

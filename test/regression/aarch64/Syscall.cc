@@ -1514,7 +1514,7 @@ TEST_P(Syscall, sysinfo) {
   reference[104] = 0x01;
 
   auto data = getMemoryData(process_->getHeapStart(), reference.size());
-  for (int i = 0; i < reference.size(); i++) {
+  for (size_t i = 0; i < reference.size(); i++) {
     EXPECT_EQ(data[i], reference[i]) << "at index i=" << i << '\n';
   }
 }
@@ -1867,7 +1867,7 @@ TEST_P(Syscall, file_pread) {
   const char reference[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   uint64_t paddr = process_->translate(process_->getHeapStart());
   auto data = getMemoryData(paddr, sizeof(reference));
-  for (int i = 0; i < sizeof(reference); i++) {
+  for (size_t i = 0; i < sizeof(reference); i++) {
     EXPECT_EQ(data[i], reference[i]) << "at index i=" << i << '\n';
   }
 }

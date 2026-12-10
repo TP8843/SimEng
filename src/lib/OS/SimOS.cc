@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <iomanip>
+#include <limits>
 #include <memory>
 
 #include "simeng/OS/Constants.hh"
@@ -426,7 +427,7 @@ void SimOS::receiveCoreInfo(CoreInfo cinfo, bool forClone) {
 
   cpuContext currContext = cinfo.ctx;
 
-  if (currContext.TID != -1) {
+  if (currContext.TID != std::numeric_limits<uint64_t>::max()) {
     if (cinfo.status == CoreStatus::halted) {
       terminateThread(currContext.TID);
       return;

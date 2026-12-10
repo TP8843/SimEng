@@ -47,11 +47,13 @@ HostFileMMap HostBackedFileMMaps::mapfd(int fd, size_t len, off_t offset) {
   if (fstatFileSize == 0)
     return HostFileMMap(fd, nullptr, nullptr, 0, 0, offset);
 
+  uint64_t fileSize = static_cast<uint64_t>(fstatFileSize);
+
   // Always pass offset 0 as it must be aligned to host page size, which can
   // differ (i.e. MacOS has page size of 16KiB).
-  uint64_t effFileMapLen = fstatFileSize > len ? len : fstatFileSize;
-  if (effFileMapLen > (fstatFileSize - offset))
-    effFileMapLen = fstatFileSize - offset;
+  uint64_t effFileMapLen = fileSize > len ? len : fileSize;
+  if (effFileMapLen > (fileSize - offset))
+    effFileMapLen = fileSize - offset;
 
   void* filemmap = mmap(NULL, fstatFileSize, PROT_READ, MAP_PRIVATE, fd, 0);
   if (filemmap == MAP_FAILED) {

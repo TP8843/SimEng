@@ -1,5 +1,7 @@
 #include "RISCVRegressionTest.hh"
 
+#include <filesystem>
+
 #include "simeng/SpecialFileDirGen.hh"
 #include "simeng/arch/riscv/Architecture.hh"
 #include "simeng/arch/riscv/OperandBypassMaps/AllToAllBypassMap.hh"

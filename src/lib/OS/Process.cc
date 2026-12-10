@@ -427,7 +427,7 @@ uint64_t Process::createStack(uint64_t stackStart) {
   initialStackFrame.push_back(commandLine_.size());  // argc
   for (size_t i = 0; i < commandLine_.size(); i++) {
     char* argvi = commandLine_[i].data();
-    for (int j = 0; j < commandLine_[i].size(); j++) {
+    for (size_t j = 0; j < commandLine_[i].size(); j++) {
       stringBytes.push_back(argvi[j]);
     }
     stringBytes.push_back(0);
@@ -441,7 +441,7 @@ uint64_t Process::createStack(uint64_t stackStart) {
     // Ignore empty strings as they are not valid environment variables
     if (envVar.empty()) continue;
     
-    for (int i = 0; i < envVar.size(); i++) {
+    for (size_t i = 0; i < envVar.size(); i++) {
       stringBytes.push_back(envVar.c_str()[i]);
     }
     // Null entry to seperate strings
@@ -498,7 +498,7 @@ uint64_t Process::createStack(uint64_t stackStart) {
   stackPointer -= alignToBoundary(stringBytes.size() + 1, 32);
   uint16_t ptrCount = 1;
   initialStackFrame.push_back(stackPointer);  // argv[0] ptr
-  for (int i = 0; i < stringBytes.size(); i++) {
+  for (size_t i = 0; i < stringBytes.size(); i++) {
     if (ptrCount == commandLine_.size()) {
       // null terminator to seperate argv and env strings
       initialStackFrame.push_back(0);

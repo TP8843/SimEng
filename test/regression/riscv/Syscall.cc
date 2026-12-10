@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <filesystem>
 
 #include <cstring>
 #include <fstream>
@@ -1566,7 +1567,7 @@ TEST_P(Syscall, sysinfo) {
   reference[104] = 0x01;
 
   auto data = getMemoryData(process_->getHeapStart(), reference.size());
-  for (int i = 0; i < reference.size(); i++) {
+  for (size_t i = 0; i < reference.size(); i++) {
     EXPECT_EQ(data[i], reference[i]) << "at index i=" << i << '\n';
   }
 }
