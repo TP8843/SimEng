@@ -23,7 +23,7 @@ MemPacket::MemPacket(uint64_t vaddr, uint32_t size, MemPacketType type,
       insnSeqId_(seqId),
       packetOrderId_(pktOrderId),
       tid_(tid),
-      metadata_(type),
+      metadata_(type | PayloadMask),
       payload_(payload) {}
 
 std::unique_ptr<MemPacket> MemPacket::createReadRequest(uint64_t vaddr,
@@ -43,7 +43,7 @@ std::unique_ptr<MemPacket> MemPacket::createWriteRequest(
 }
 
 void MemPacket::turnIntoWriteResponse() {
-  if (!isRequest() && !isWrite()) {
+  if (!(isRequest() && isWrite())) {
     std::cerr << "[SimEng:MemPacket] Only MemPackets of type Write Request can "
                  "be changed into Write Response"
               << std::endl;
@@ -54,7 +54,7 @@ void MemPacket::turnIntoWriteResponse() {
 }
 
 void MemPacket::turnIntoReadResponse(std::vector<char> payload) {
-  if (!isRequest() && !isRead()) {
+  if (!(isRequest() && isRead())) {
     std::cerr << "[SimEng:MemPacket] Only MemPackets of type Read Request can "
                  "be changed into Read Response"
               << std::endl;
@@ -63,6 +63,7 @@ void MemPacket::turnIntoReadResponse(std::vector<char> payload) {
   // Turn into response, maintaining other metadata
   metadata_ = metadata_ & 0b0111111111111111;
   payload_ = payload;
+  metadata_ = metadata_ | PayloadMask;
 }
 
 }  // namespace memory

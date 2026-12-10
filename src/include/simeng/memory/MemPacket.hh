@@ -111,7 +111,8 @@ class MemPacket {
    * access. */
   inline bool hasFailed() const { return metadata_ & FailedMask; }
 
-  /** Function which indicates whether a MemPacket contains a payload.  */
+  /** Function which indicates whether a MemPacket contains a payload, including
+   * an empty payload.  */
   inline bool hasPayload() const { return metadata_ & PayloadMask; }
 
   /** Function used to mark a MemPacket as ignored. */

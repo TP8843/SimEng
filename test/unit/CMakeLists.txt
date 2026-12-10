@@ -27,6 +27,7 @@ set(TEST_SOURCES
     memory/VmaTest.cc
     memory/SimpleMemTest.cc
     memory/FixedLatencyMemoryTest.cc
+    memory/MemPacketTest.cc
     os/PageFrameAllocatorTest.cc
     os/PageTableTest.cc
     os/FileDescArrayTest.cc
