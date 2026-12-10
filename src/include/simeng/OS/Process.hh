@@ -194,9 +194,6 @@ class Process {
   /** Get the address of the start of the heap region. */
   uint64_t getHeapStart() const;
 
-  /** Get the address of the top of the stack. */
-  uint64_t getStackStart() const;
-
   /** Get the address of the start of the mmap region. */
   uint64_t getMmapStart() const;
 
