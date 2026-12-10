@@ -33,6 +33,7 @@ set(TEST_SOURCES
     os/FileDescArrayTest.cc
     os/HostBackedFileMMapsTest.cc
     os/SimOSTest.cc
+    os/ProcessTest.cc
     ArchitecturalRegisterFileSetTest.cc
     ElfTest.cc
     GenericPredictorTest.cc
