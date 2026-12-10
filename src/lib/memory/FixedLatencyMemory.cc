@@ -9,13 +9,17 @@
 namespace simeng {
 namespace memory {
 
-/** Check whether requests `a` and `b` overlap. */
-bool requestsOverlap(memory::MemoryAccessTarget a,
-                     memory::MemoryAccessTarget b) {
+namespace {
+
+/** Check whether packets `a` and `b` overlap. */
+bool packetsOverlap(const MemPacket& a, const MemPacket& b) {
   // Check whether one region ends before the other begins, implying no overlap,
   // and negate
-  return !((a.vaddr + a.size) <= b.vaddr || (b.vaddr + b.size) <= a.vaddr);
+  return !((a.paddr_ + a.size_) <= b.paddr_ ||
+           (b.paddr_ + b.size_) <= a.paddr_);
 }
+
+}  // namespace
 
 FixedLatencyMemory::FixedLatencyMemory(size_t size, uint16_t latency) {
   memory_ = std::vector<char>(size, '\0');
@@ -38,8 +42,7 @@ void FixedLatencyMemory::requestAccess(std::unique_ptr<MemPacket>& pkt) {
       // early
       auto reqItr = reqQueue_.begin();
       while (reqItr != reqQueue_.end()) {
-        if (!((reqItr->req->vaddr_ + reqItr->req->size_) <= pkt->vaddr_ ||
-              (pkt->vaddr_ + pkt->size_) <= reqItr->req->vaddr_)) {
+        if (packetsOverlap(*pkt, *reqItr->req)) {
           handleRequest(reqItr->req);
           memPort_->send(std::move(reqItr->req));
           reqItr = reqQueue_.erase(reqItr);
