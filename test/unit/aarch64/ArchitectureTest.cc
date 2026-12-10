@@ -167,6 +167,10 @@ TEST_F(AArch64ArchitectureTest, getSystemRegisterTag) {
 //   EXPECT_EQ(changes.modifiedRegisterValues, regVals);
 // }
 
+TEST_F(AArch64ArchitectureTest, getNumSystemRegisters) {
+  EXPECT_EQ(arch->getNumSystemRegisters(), 10);
+}
+
 TEST_F(AArch64ArchitectureTest, getMaxInstructionSize) {
   EXPECT_EQ(arch->getMaxInstructionSize(), 4);
 }
