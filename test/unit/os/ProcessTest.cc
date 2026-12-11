@@ -1,4 +1,5 @@
 #include <unistd.h>
+
 #include <cstdlib>
 #include <cstring>
 
@@ -18,47 +19,53 @@
 namespace {
 class ProcessTest : public ::testing::Test {
  protected:
-  void SetUp() override {
+  void initConfig(uint64_t dramSize = 4194304) {
     simeng::ConfigInit configInit(
-      simeng::config::ISA::AArch64,
-      "{Core: {Simulation-Mode: emulation, Vector-Length: 128, "
-      "Streaming-Vector-Length: 128}, "
-      "Process-Image: {Stack-Size: 10000}, "
-      "Memory-Hierarchy: {DRAM: {Size: 4194304}},"
-      "CPU-Info: {Generate-Special-Dir: False},"
-      "Environment-Variables: [\"A=1\"]}");
-
-    const size_t memorySize = simeng::config::SimInfo::getValue<size_t>(
-      simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"]
-                                          ["Size"]);
-    
-    memory_ = std::make_shared<simeng::memory::SimpleMem>(memorySize);
+        simeng::config::ISA::AArch64,
+        "{Core: {Simulation-Mode: emulation, Vector-Length: 128, "
+        "Streaming-Vector-Length: 128}, "
+        "Process-Image: {Stack-Size: 10000}, "
+        "Memory-Hierarchy: {DRAM: {Size: " +
+            std::to_string(dramSize) +
+            "}},"
+            "CPU-Info: {Generate-Special-Dir: False},"
+            "Environment-Variables: [\"A=1\"]}");
   }
 
-  void makeOS(std::string executablePath = std::string(), std::vector<std::string> args = std::vector<std::string>()) {
-    executablePath_ = executablePath.empty() ? defaultExecutablePath_ : executablePath;
+  void SetUp() override { initConfig(); }
+
+  void makeOS(std::string executablePath = std::string(),
+              std::vector<std::string> args = std::vector<std::string>()) {
+    const size_t memorySize = simeng::config::SimInfo::getValue<size_t>(
+        simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"]
+                                            ["Size"]);
+
+    memory_ = std::make_shared<simeng::memory::SimpleMem>(memorySize);
+
+    executablePath_ =
+        executablePath.empty() ? defaultExecutablePath_ : executablePath;
 
     // Create the instance of the OS
     os_ = std::make_shared<simeng::OS::SimOS>(
-      memory_, 
-      executablePath_,
-      args,
-      [](const simeng::OS::SyscallResult) {}, 
-      []() {});
+        memory_, executablePath_, args, [](const simeng::OS::SyscallResult) {},
+        []() {});
 
     process_ = os_->getProcess(1);
   }
 
   std::vector<char> readVirt(const std::shared_ptr<simeng::OS::Process>& proc,
-    uint64_t vaddr, size_t size) {
+                             uint64_t vaddr, size_t size) {
     std::vector<char> out;
     while (size > 0) {
       uint64_t chunk = std::min<uint64_t>(
-        size, simeng::OS::defaults::PAGE_SIZE - (vaddr % simeng::OS::defaults::PAGE_SIZE));
+          size, simeng::OS::defaults::PAGE_SIZE -
+                    (vaddr % simeng::OS::defaults::PAGE_SIZE));
       uint64_t paddr = proc->translate(vaddr);
-      EXPECT_FALSE(simeng::OS::masks::faults::hasFault(paddr)) << std::hex << vaddr;
-      if (simeng::OS::masks::faults::hasFault(paddr)) return std::vector<char>(size, '\0');
-      
+      EXPECT_FALSE(simeng::OS::masks::faults::hasFault(paddr))
+          << std::hex << vaddr;
+      if (simeng::OS::masks::faults::hasFault(paddr))
+        return std::vector<char>(size, '\0');
+
       auto bytes = memory_->getUntimedData(paddr, chunk);
       out.insert(out.end(), bytes.begin(), bytes.end());
       vaddr += chunk;
@@ -67,15 +74,18 @@ class ProcessTest : public ::testing::Test {
     return out;
   }
 
-  std::string readString(const std::shared_ptr<simeng::OS::Process>& proc, uint64_t vaddr) {
+  std::string readString(const std::shared_ptr<simeng::OS::Process>& proc,
+                         uint64_t vaddr) {
     std::string s;
-    for (char c; (c = readVirt(proc, vaddr++, 1)[0]) != 0; ) s += c;
+    for (char c; (c = readVirt(proc, vaddr++, 1)[0]) != 0;) s += c;
     return s;
   }
 
-  uint64_t readU64(const std::shared_ptr<simeng::OS::Process>& proc, uint64_t vaddr) {
+  uint64_t readU64(const std::shared_ptr<simeng::OS::Process>& proc,
+                   uint64_t vaddr) {
     uint64_t v;
-    std::memcpy(&v, readVirt(proc, vaddr, sizeof(uint64_t)).data(), sizeof(uint64_t));
+    std::memcpy(&v, readVirt(proc, vaddr, sizeof(uint64_t)).data(),
+                sizeof(uint64_t));
     return v;
   }
 
@@ -83,7 +93,8 @@ class ProcessTest : public ::testing::Test {
   std::shared_ptr<simeng::OS::Process> process_;
   std::shared_ptr<simeng::memory::Mem> memory_;
   std::string executablePath_;
-  std::string defaultExecutablePath_ = SIMENG_SOURCE_DIR "/test/unit/data/stream-aarch64.elf";
+  std::string defaultExecutablePath_ =
+      SIMENG_SOURCE_DIR "/test/unit/data/stream-aarch64.elf";
 };
 
 TEST_F(ProcessTest, LoadsElf) {
@@ -113,7 +124,8 @@ TEST_F(ProcessTest, RelativePathIsResolved) {
   ASSERT_EQ(chdir(oldCwd), 0);
 
   EXPECT_EQ(process_->getPath()[0], '/');
-  EXPECT_EQ(process_->getPath(), SIMENG_SOURCE_DIR "/test/unit/data/stream-aarch64.elf");
+  EXPECT_EQ(process_->getPath(),
+            SIMENG_SOURCE_DIR "/test/unit/data/stream-aarch64.elf");
 }
 
 TEST_F(ProcessTest, SymlinkIsResolved) {
@@ -131,7 +143,8 @@ TEST_F(ProcessTest, MissingFileExits) {
     TempFile tmp("");
     path = tmp.path();
   }
-  EXPECT_EXIT(makeOS(path), ::testing::ExitedWithCode(1), "Cannot resolve executable path");
+  EXPECT_EXIT(makeOS(path), ::testing::ExitedWithCode(1),
+              "Cannot resolve executable path");
 }
 
 TEST_F(ProcessTest, SegmentsLoaded) {
@@ -146,28 +159,30 @@ TEST_F(ProcessTest, SegmentsLoaded) {
 
     // Rest of the segment (.bss) is zero
     uint64_t bss = phdr.p_memsz - phdr.p_filesz;
-    EXPECT_EQ(readVirt(process_, phdr.p_vaddr + phdr.p_filesz, bss), std::vector<char>(bss, '\0'));
+    EXPECT_EQ(readVirt(process_, phdr.p_vaddr + phdr.p_filesz, bss),
+              std::vector<char>(bss, '\0'));
   }
 }
 
 TEST_F(ProcessTest, InitialStack) {
   makeOS();
   simeng::Elf elf(defaultExecutablePath_);
-  
+
   uint64_t currAddr = process_->getStackPointer();
-  
+
   // Should be aligned
   EXPECT_EQ(currAddr % 16, 0);
 
   // Argc = 1
   EXPECT_EQ(readU64(process_, currAddr), 1);
-  
+
   currAddr += 8;
-  EXPECT_EQ(readString(process_, readU64(process_, currAddr)), defaultExecutablePath_);
+  EXPECT_EQ(readString(process_, readU64(process_, currAddr)),
+            defaultExecutablePath_);
 
   currAddr += 8;
   EXPECT_EQ(readU64(process_, currAddr), 0u);
-  
+
   // Read through envp
   currAddr += 8;
   std::vector<std::string> envp;
@@ -177,7 +192,7 @@ TEST_F(ProcessTest, InitialStack) {
   }
   ASSERT_EQ(envp.size(), 1u);
   EXPECT_EQ(envp[0], "A=1");
-  
+
   // Check AT_PAGESZ
   currAddr += 8;
   EXPECT_EQ(readU64(process_, currAddr), simeng::OS::auxVec::AT_PAGESZ);
@@ -194,13 +209,15 @@ TEST_F(ProcessTest, InitialStack) {
   currAddr += 8;
   EXPECT_EQ(readU64(process_, currAddr), simeng::OS::auxVec::AT_PHENT);
   currAddr += 8;
-  EXPECT_EQ(readU64(process_, currAddr), elf.getExecutable()->elf_header.e_phentsize);
+  EXPECT_EQ(readU64(process_, currAddr),
+            elf.getExecutable()->elf_header.e_phentsize);
 
   // Check AT_PHNUM
   currAddr += 8;
   EXPECT_EQ(readU64(process_, currAddr), simeng::OS::auxVec::AT_PHNUM);
   currAddr += 8;
-  EXPECT_EQ(readU64(process_, currAddr), elf.getExecutable()->elf_header.e_phnum);
+  EXPECT_EQ(readU64(process_, currAddr),
+            elf.getExecutable()->elf_header.e_phnum);
 
   // Check AT_BASE (0, static binary)
   currAddr += 8;
@@ -212,7 +229,8 @@ TEST_F(ProcessTest, InitialStack) {
   currAddr += 8;
   EXPECT_EQ(readU64(process_, currAddr), simeng::OS::auxVec::AT_ENTRY);
   currAddr += 8;
-  EXPECT_EQ(readU64(process_, currAddr), elf.getExecutable()->elf_header.e_entry);
+  EXPECT_EQ(readU64(process_, currAddr),
+            elf.getExecutable()->elf_header.e_entry);
 
   // Check AT_NULL
   currAddr += 8;
@@ -223,15 +241,16 @@ TEST_F(ProcessTest, Arguments) {
   makeOS(defaultExecutablePath_, std::vector<std::string>{"a", "bc"});
 
   uint64_t currAddr = process_->getStackPointer();
-  
+
   // Should be aligned
   EXPECT_EQ(currAddr % 16, 0);
 
   // Argc = 3
   EXPECT_EQ(readU64(process_, currAddr), 3);
-  
+
   currAddr += 8;
-  EXPECT_EQ(readString(process_, readU64(process_, currAddr)), defaultExecutablePath_);
+  EXPECT_EQ(readString(process_, readU64(process_, currAddr)),
+            defaultExecutablePath_);
 
   currAddr += 8;
   EXPECT_EQ(readString(process_, readU64(process_, currAddr)), "a");
@@ -249,21 +268,26 @@ TEST_F(ProcessTest, Vmas) {
   std::shared_ptr<simeng::OS::MemRegion> memRegion = process_->getMemRegion();
 
   // VMA for each loadable segment plus the program stack
-  EXPECT_EQ(memRegion->getVMASize(), elf.getExecutable()->loadable_phdrs.size() + 1);
+  EXPECT_EQ(memRegion->getVMASize(),
+            elf.getExecutable()->loadable_phdrs.size() + 1);
 
   // Check that the loadable segments are mapped
   for (auto& phdr : elf.getExecutable()->loadable_phdrs) {
-    simeng::OS::VMA vma = process_->getMemRegion()->getVMAFromAddr(phdr.p_vaddr);
+    simeng::OS::VMA vma =
+        process_->getMemRegion()->getVMAFromAddr(phdr.p_vaddr);
     uint64_t start = downAlign(phdr.p_vaddr, simeng::OS::defaults::PAGE_SIZE);
     EXPECT_EQ(vma.vmStart_, start);
-    EXPECT_EQ(vma.vmSize_, upAlign(phdr.p_vaddr + phdr.p_memsz, simeng::OS::defaults::PAGE_SIZE) - start);
+    EXPECT_EQ(vma.vmSize_, upAlign(phdr.p_vaddr + phdr.p_memsz,
+                                   simeng::OS::defaults::PAGE_SIZE) -
+                               start);
   }
 
   // Stack VMA
   uint64_t stackEnd = 1ull << 48;
   uint64_t stackSize = (8 * 1024 * 1024);
   uint64_t stackStart = stackEnd - stackSize;
-  simeng::OS::VMA stackVma = process_->getMemRegion()->getVMAFromAddr(stackStart);
+  simeng::OS::VMA stackVma =
+      process_->getMemRegion()->getVMAFromAddr(stackStart);
   EXPECT_EQ(stackVma.vmStart_, stackStart);
   EXPECT_EQ(stackVma.vmSize_, stackSize);
 }
@@ -271,8 +295,14 @@ TEST_F(ProcessTest, Vmas) {
 TEST_F(ProcessTest, NonElfExits) {
   TempFile tempFile("Ceci n'est pas un fichier ELF");
 
-  EXPECT_EXIT(makeOS(tempFile.path()), ::testing::ExitedWithCode(1), 
-    "Elf magic does not match");
+  EXPECT_EXIT(makeOS(tempFile.path()), ::testing::ExitedWithCode(1),
+              "Elf magic does not match");
 }
 
-} // namespace
+TEST_F(ProcessTest, OutOfMemory) {
+  initConfig(200000);
+  EXPECT_EXIT(makeOS(), ::testing::ExitedWithCode(1),
+              "Cannot allocate more page frames");
+}
+
+}  // namespace
