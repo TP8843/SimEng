@@ -7,6 +7,18 @@
 
 namespace {
 
+/** Emit a scalar the way ryml emits it inside the config, so the expected
+ * string gets the same quoting (ryml quotes values containing '-', ': ', …;
+ * a build path like ".../build-release/" would otherwise break the test). */
+std::string yamlScalar(const std::string& s) {
+  ryml::Tree t;
+  ryml::NodeRef r = t.rootref();
+  r |= ryml::MAP;
+  r["k"] << s;
+  std::string out = ryml::emitrs_yaml<std::string>(t);  // "k: <value>\n"
+  return out.substr(3, out.size() - 4);
+}
+
 // Test generated default values are correct
 TEST(ConfigTest, Default) {
   // Test key default values exposed in SimInfo
@@ -42,43 +54,56 @@ TEST(ConfigTest, Default) {
   std::string emittedConfig =
       ryml::emitrs_yaml<std::string>(simeng::config::SimInfo::getConfig());
   std::string expectedValues =
-      "Core:\n  ISA: AArch64\n  'Simulation-Mode': emulation\n  "
-      "'Clock-Frequency-GHz': 1\n  'Timer-Frequency-MHz': 100\n  "
-      "'Micro-Operations': 0\n  'Vector-Length': 128\n  "
-      "'Streaming-Vector-Length': 128\nFetch:\n  'Fetch-Block-Size': 32\n  "
-      "'Loop-Buffer-Size': 32\n  'Loop-Detection-Threshold': "
-      "5\n'Process-Image':\n  'Heap-Size': 100000\n  'Stack-Size': "
-      "100000\n'Register-Set':\n  'GeneralPurpose-Count': 38\n  "
-      "'FloatingPoint/SVE-Count': 38\n  'Predicate-Count': 17\n  "
-      "'Conditional-Count': 1\n  'SME-Matrix-Count': 1\n  "
-      "'SME-Lookup-Table-Count': "
-      "1\n'Pipeline-Widths':\n  Commit: 1\n  FrontEnd: 1\n  'LSQ-Completion': "
-      "1\n'Queue-Sizes':\n  ROB: 32\n  Load: 16\n  Store: "
-      "16\n'Port-Allocator':\n  Type: Balanced\n'Branch-Predictor':\n  Type: "
-      "Perceptron\n  'BTB-Tag-Bits': 8\n  'Global-History-Length': 8\n  "
-      "'RAS-Entries': 8\n'Memory-Hierarchy':\n  'Cache-Line-Width': 64\n  'L1-Data':\n"
-      "    'Access-Latency': 1\n    Size: 32768\n"
-      "  DRAM:\n    'Interface-Type': Flat\n    'Access-Latency': 1\n    Size: 104857600\n"
-      "'LSQ-L1-Interface':\n  Exclusive: 0\n  "
-      "'Load-Bandwidth': 32\n  'Store-Bandwidth': 32\n  "
-      "'Permitted-Requests-Per-Cycle': 1\n  'Permitted-Packets-Per-Cycle': 2\n  "
-      "'Permitted-Loads-Per-Cycle': 1\n  'Permitted-Stores-Per-Cycle': 1"
-      "\nPorts:\n  0:\n    Portname: 0\n    "
-      "'Instruction-Group-Support':\n      - ALL\n    "
-      "'Instruction-Opcode-Support':\n      - 8232\n    "
-      "'Instruction-Group-Support-Nums':\n      - "
-      "86\n'Reservation-Stations':\n  0:\n    Size: 32\n    'Dispatch-Rate': "
-      "4\n    Ports:\n      - 0\n    'Port-Nums':\n      - "
-      "0\n'Execution-Units':\n  0:\n    Pipelined: 1\n    'Blocking-Groups':\n "
-      "     - NONE\n    'Blocking-Group-Nums':\n      - 87\nLatencies:\n  0:\n "
-      "   'Instruction-Groups':\n      - NONE\n    'Instruction-Opcodes':\n    "
-      "  - 8232\n    'Execution-Latency': 1\n    'Execution-Throughput': 1\n   "
-      " 'Instruction-Group-Nums':\n      - 87\n'CPU-Info':\n  "
-      "'Generate-Special-Dir': 1\n  'Special-File-Dir-Path': " SIMENG_BUILD_DIR
-      "/specialFiles/\n  'Core-Count': 1\n  'Socket-Count': 1\n  SMT: 1\n  "
+      std::string(
+          "Core:\n  ISA: AArch64\n  'Simulation-Mode': emulation\n  "
+          "'Clock-Frequency-GHz': 1\n  'Timer-Frequency-MHz': 100\n  "
+          "'Micro-Operations': 0\n  'Vector-Length': 128\n  "
+          "'Streaming-Vector-Length': 128\nFetch:\n  'Fetch-Block-Size': 32\n  "
+          "'Loop-Buffer-Size': 32\n  'Loop-Detection-Threshold': "
+          "5\n'Process-Image':\n  'Heap-Size': 100000\n  'Stack-Size': "
+          "100000\n'Register-Set':\n  'GeneralPurpose-Count': 38\n  "
+          "'FloatingPoint/SVE-Count': 38\n  'Predicate-Count': 17\n  "
+          "'Conditional-Count': 1\n  'SME-Matrix-Count': 1\n  "
+          "'SME-Lookup-Table-Count': "
+          "1\n'Pipeline-Widths':\n  Commit: 1\n  FrontEnd: 1\n  "
+          "'LSQ-Completion': "
+          "1\n'Queue-Sizes':\n  ROB: 32\n  Load: 16\n  Store: "
+          "16\n'Port-Allocator':\n  Type: Balanced\n'Branch-Predictor':\n  "
+          "Type: "
+          "Perceptron\n  'BTB-Tag-Bits': 8\n  'Global-History-Length': 8\n  "
+          "'RAS-Entries': 8\n'Memory-Hierarchy':\n  'Cache-Line-Width': 64\n  "
+          "'L1-Data':\n"
+          "    'Access-Latency': 1\n    Size: 32768\n"
+          "  DRAM:\n    'Interface-Type': Flat\n    'Access-Latency': 1\n    "
+          "Size: 104857600\n"
+          "'LSQ-L1-Interface':\n  Exclusive: 0\n  "
+          "'Load-Bandwidth': 32\n  'Store-Bandwidth': 32\n  "
+          "'Permitted-Requests-Per-Cycle': 1\n  'Permitted-Packets-Per-Cycle': "
+          "2\n  "
+          "'Permitted-Loads-Per-Cycle': 1\n  'Permitted-Stores-Per-Cycle': 1"
+          "\nPorts:\n  0:\n    Portname: 0\n    "
+          "'Instruction-Group-Support':\n      - ALL\n    "
+          "'Instruction-Opcode-Support':\n      - 8232\n    "
+          "'Instruction-Group-Support-Nums':\n      - "
+          "86\n'Reservation-Stations':\n  0:\n    Size: 32\n    "
+          "'Dispatch-Rate': "
+          "4\n    Ports:\n      - 0\n    'Port-Nums':\n      - "
+          "0\n'Execution-Units':\n  0:\n    Pipelined: 1\n    "
+          "'Blocking-Groups':\n "
+          "     - NONE\n    'Blocking-Group-Nums':\n      - 87\nLatencies:\n  "
+          "0:\n "
+          "   'Instruction-Groups':\n      - NONE\n    "
+          "'Instruction-Opcodes':\n    "
+          "  - 8232\n    'Execution-Latency': 1\n    'Execution-Throughput': "
+          "1\n   "
+          " 'Instruction-Group-Nums':\n      - 87\n'CPU-Info':\n  "
+          "'Generate-Special-Dir': 1\n  'Special-File-Dir-Path': ") +
+      yamlScalar(SIMENG_BUILD_DIR "/specialFiles/") +
+      "\n  'Core-Count': 1\n  'Socket-Count': 1\n  SMT: 1\n  "
       "BogoMIPS: 0\n  Features: ''\n  'CPU-Implementer': 0x00\n  "
       "'CPU-Architecture': 0\n  'CPU-Variant': 0x0\n  'CPU-Part': 0x000\n  "
-      "'CPU-Revision': 0\n  'Package-Count': 1\n'Environment-Variables':\n  - ''\n";
+      "'CPU-Revision': 0\n  'Package-Count': 1\n'Environment-Variables':\n  - "
+      "''\n";
   EXPECT_EQ(emittedConfig, expectedValues);
 
   // Generate default for rv64 ISA
@@ -102,40 +127,53 @@ TEST(ConfigTest, Default) {
   emittedConfig =
       ryml::emitrs_yaml<std::string>(simeng::config::SimInfo::getConfig());
   expectedValues =
-      "Core:\n  ISA: rv64\n  Compressed: 0\n  'Simulation-Mode': emulation\n  "
-      "'Clock-Frequency-GHz': 1\n  'Timer-Frequency-MHz': 100\n  "
-      "'Micro-Operations': 0\nFetch:\n  'Fetch-Block-Size': 32\n  "
-      "'Loop-Buffer-Size': 32\n  'Loop-Detection-Threshold': "
-      "5\n'Process-Image':\n  'Heap-Size': 100000\n  'Stack-Size': "
-      "100000\n'Register-Set':\n  'GeneralPurpose-Count': 38\n  "
-      "'FloatingPoint-Count': 38\n'Pipeline-Widths':\n  Commit: 1\n  FrontEnd: "
-      "1\n  'LSQ-Completion': 1\n'Queue-Sizes':\n  ROB: 32\n  Load: 16\n  "
-      "Store: 16\n'Port-Allocator':\n  Type: Balanced\n'Branch-Predictor':\n  "
-      "Type: Perceptron\n  'BTB-Tag-Bits': "
-      "8\n  'Global-History-Length': 8\n  'RAS-Entries': "
-      "8\n'Memory-Hierarchy':\n  'Cache-Line-Width': 64\n  'L1-Data':\n"
-      "    'Access-Latency': 1\n    Size: 32768\n"
-      "  DRAM:\n    'Interface-Type': Flat\n    'Access-Latency': 1\n    Size: 104857600\n"
-      "'LSQ-L1-Interface':\n  Exclusive: 0\n  "
-      "'Load-Bandwidth': 32\n  'Store-Bandwidth': 32\n  "
-      "'Permitted-Requests-Per-Cycle': 1\n  'Permitted-Packets-Per-Cycle': 2\n  "
-      "'Permitted-Loads-Per-Cycle': 1\n  'Permitted-Stores-Per-Cycle': 1"
-      "\nPorts:\n  0:\n    Portname: 0\n    "
-      "'Instruction-Group-Support':\n      - ALL\n    "
-      "'Instruction-Opcode-Support':\n      - 450\n    "
-      "'Instruction-Group-Support-Nums':\n      - "
-      "23\n'Reservation-Stations':\n  0:\n    Size: 32\n    'Dispatch-Rate': "
-      "4\n    Ports:\n      - 0\n    'Port-Nums':\n      - "
-      "0\n'Execution-Units':\n  0:\n    Pipelined: 1\n    'Blocking-Groups':\n "
-      "     - NONE\n    'Blocking-Group-Nums':\n      - 24\nLatencies:\n  0:\n "
-      "   'Instruction-Groups':\n      - NONE\n    'Instruction-Opcodes':\n    "
-      "  - 450\n    'Execution-Latency': 1\n    'Execution-Throughput': 1\n    "
-      "'Instruction-Group-Nums':\n      - 24\n'CPU-Info':\n  "
-      "'Generate-Special-Dir': 1\n  'Special-File-Dir-Path': " SIMENG_BUILD_DIR
-      "/specialFiles/\n  'Core-Count': 1\n  'Socket-Count': 1\n  SMT: 1\n  "
+      std::string(
+          "Core:\n  ISA: rv64\n  Compressed: 0\n  'Simulation-Mode': "
+          "emulation\n  "
+          "'Clock-Frequency-GHz': 1\n  'Timer-Frequency-MHz': 100\n  "
+          "'Micro-Operations': 0\nFetch:\n  'Fetch-Block-Size': 32\n  "
+          "'Loop-Buffer-Size': 32\n  'Loop-Detection-Threshold': "
+          "5\n'Process-Image':\n  'Heap-Size': 100000\n  'Stack-Size': "
+          "100000\n'Register-Set':\n  'GeneralPurpose-Count': 38\n  "
+          "'FloatingPoint-Count': 38\n'Pipeline-Widths':\n  Commit: 1\n  "
+          "FrontEnd: "
+          "1\n  'LSQ-Completion': 1\n'Queue-Sizes':\n  ROB: 32\n  Load: 16\n  "
+          "Store: 16\n'Port-Allocator':\n  Type: "
+          "Balanced\n'Branch-Predictor':\n  "
+          "Type: Perceptron\n  'BTB-Tag-Bits': "
+          "8\n  'Global-History-Length': 8\n  'RAS-Entries': "
+          "8\n'Memory-Hierarchy':\n  'Cache-Line-Width': 64\n  'L1-Data':\n"
+          "    'Access-Latency': 1\n    Size: 32768\n"
+          "  DRAM:\n    'Interface-Type': Flat\n    'Access-Latency': 1\n    "
+          "Size: 104857600\n"
+          "'LSQ-L1-Interface':\n  Exclusive: 0\n  "
+          "'Load-Bandwidth': 32\n  'Store-Bandwidth': 32\n  "
+          "'Permitted-Requests-Per-Cycle': 1\n  'Permitted-Packets-Per-Cycle': "
+          "2\n  "
+          "'Permitted-Loads-Per-Cycle': 1\n  'Permitted-Stores-Per-Cycle': 1"
+          "\nPorts:\n  0:\n    Portname: 0\n    "
+          "'Instruction-Group-Support':\n      - ALL\n    "
+          "'Instruction-Opcode-Support':\n      - 450\n    "
+          "'Instruction-Group-Support-Nums':\n      - "
+          "23\n'Reservation-Stations':\n  0:\n    Size: 32\n    "
+          "'Dispatch-Rate': "
+          "4\n    Ports:\n      - 0\n    'Port-Nums':\n      - "
+          "0\n'Execution-Units':\n  0:\n    Pipelined: 1\n    "
+          "'Blocking-Groups':\n "
+          "     - NONE\n    'Blocking-Group-Nums':\n      - 24\nLatencies:\n  "
+          "0:\n "
+          "   'Instruction-Groups':\n      - NONE\n    "
+          "'Instruction-Opcodes':\n    "
+          "  - 450\n    'Execution-Latency': 1\n    'Execution-Throughput': "
+          "1\n    "
+          "'Instruction-Group-Nums':\n      - 24\n'CPU-Info':\n  "
+          "'Generate-Special-Dir': 1\n  'Special-File-Dir-Path': ") +
+      yamlScalar(SIMENG_BUILD_DIR "/specialFiles/") +
+      "\n  'Core-Count': 1\n  'Socket-Count': 1\n  SMT: 1\n  "
       "BogoMIPS: 0\n  Features: ''\n  'CPU-Implementer': 0x00\n  "
       "'CPU-Architecture': 0\n  'CPU-Variant': 0x0\n  'CPU-Part': 0x000\n  "
-      "'CPU-Revision': 0\n  'Package-Count': 1\n'Environment-Variables':\n  - ''\n";
+      "'CPU-Revision': 0\n  'Package-Count': 1\n'Environment-Variables':\n  - "
+      "''\n";
   EXPECT_EQ(emittedConfig, expectedValues);
 }
 
