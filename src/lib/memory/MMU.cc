@@ -18,26 +18,29 @@ MMU::MMU(VAddrTranslator fn, std::function<void()> signalPFQClear)
   ryml::ConstNodeRef config = config::SimInfo::getConfig();
   if (config::SimInfo::getValue<std::string>(
           config["Core"]["Simulation-Mode"]) != "emulation") {
-    loadBandwidth_ = config::SimInfo::getValue<uint64_t>(
+    loadBandwidth_ = config::SimInfo::getValue<uint16_t>(
         config["LSQ-L1-Interface"]["Load-Bandwidth"]);
-    storeBandwidth_ = config::SimInfo::getValue<uint64_t>(
+    storeBandwidth_ = config::SimInfo::getValue<uint16_t>(
         config["LSQ-L1-Interface"]["Store-Bandwidth"]);
-    requestLimit_ = config::SimInfo::getValue<uint64_t>(
+    requestLimit_ = config::SimInfo::getValue<uint16_t>(
         config["LSQ-L1-Interface"]["Permitted-Requests-Per-Cycle"]);
-    loadRequestLimit_ = config::SimInfo::getValue<uint64_t>(
+    packetLimit_ = config::SimInfo::getValue<uint16_t>(
+        config["LSQ-L1-Interface"]["Permitted-Packets-Per-Cycle"]);
+    loadRequestLimit_ = config::SimInfo::getValue<uint16_t>(
         config["LSQ-L1-Interface"]["Permitted-Loads-Per-Cycle"]);
-    storeRequestLimit_ = config::SimInfo::getValue<uint64_t>(
+    storeRequestLimit_ = config::SimInfo::getValue<uint16_t>(
         config["LSQ-L1-Interface"]["Permitted-Stores-Per-Cycle"]);
     exclusiveRequests_ = config::SimInfo::getValue<bool>(
         config["LSQ-L1-Interface"]["Exclusive"]);
   } else {
     // If core model is emulation, remove all bandwidth and request limits. This
     // ensures single cycle processing of each instruction.
-    loadBandwidth_ = UINT64_MAX;
-    storeBandwidth_ = UINT64_MAX;
-    requestLimit_ = UINT64_MAX;
-    loadRequestLimit_ = UINT64_MAX;
-    storeRequestLimit_ = UINT64_MAX;
+    loadBandwidth_ = UINT16_MAX;
+    storeBandwidth_ = UINT16_MAX;
+    requestLimit_ = UINT16_MAX;
+    loadRequestLimit_ = UINT16_MAX;
+    storeRequestLimit_ = UINT16_MAX;
+    packetLimit_ = UINT16_MAX;
     exclusiveRequests_ = true;
   }
 }
@@ -204,7 +207,7 @@ void MMU::processRequests(uint8_t type) {
         if ((bandwidthUsed_ + (*pkt)->size_) <= bandwidthLimit) {
           bandwidthUsed_ += (*pkt)->size_;
 
-          if (numReqsInCycle_ >= 2) return;
+          if (numReqsInCycle_ >= packetLimit_) return;
 
           // Determine if lacking TLB/Cache MSHRs is blocking the cache
           // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_ ||

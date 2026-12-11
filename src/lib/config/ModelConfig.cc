@@ -737,6 +737,12 @@ void ModelConfig::setExpectations(bool isDefault) {
 
   expectations_["LSQ-L1-Interface"].addChild(
       ExpectationNode::createExpectation<uint16_t>(
+          2, "Permitted-Packets-Per-Cycle", true));
+  expectations_["LSQ-L1-Interface"]["Permitted-Packets-Per-Cycle"]
+      .setValueBounds<uint16_t>(1, UINT16_MAX);
+
+  expectations_["LSQ-L1-Interface"].addChild(
+      ExpectationNode::createExpectation<uint16_t>(
           1, "Permitted-Loads-Per-Cycle"));
   expectations_["LSQ-L1-Interface"]["Permitted-Loads-Per-Cycle"]
       .setValueBounds<uint16_t>(1, UINT16_MAX);

@@ -242,8 +242,8 @@ class MMU {
   std::array<std::vector<std::vector<std::unique_ptr<MemPacket>>>, 2>
       loadsStores_;
 
-  uint8_t numReqsInCycle_ = 0;
-  uint8_t prfsInCycle = 0;
+  uint16_t numReqsInCycle_ = 0;
+  uint16_t prfsInCycle = 0;
   uint16_t bandwidthUsed_ = 0;
   uint16_t prfBandwith = 0;
 
@@ -278,19 +278,22 @@ class MMU {
   static constexpr uint8_t STR = 1;
 
   /** The per-cycle total load bandwidth. */
-  uint64_t loadBandwidth_;
+  uint16_t loadBandwidth_;
 
   /** The per-cycle total store bandwidth. */
-  uint64_t storeBandwidth_;
+  uint16_t storeBandwidth_;
 
   /** The number of total requests (instructions) permitted per cycle. */
-  uint64_t requestLimit_;
+  uint16_t requestLimit_;
 
   /** The number of load requests (instructions) permitted per cycle. */
-  uint64_t loadRequestLimit_;
+  uint16_t loadRequestLimit_;
 
   /** The number of store requests (instructions) permitted per cycle. */
-  uint64_t storeRequestLimit_;
+  uint16_t storeRequestLimit_;
+
+  /** The number of packets (load/store) permitted per cycle. */
+  uint16_t packetLimit_;
 
   /** If true, then load and stores can share pipes. If false then there are
    * individual load and store pipes. */
