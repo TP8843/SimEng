@@ -59,27 +59,7 @@ void MMU::tick() {
 
   if (print_) {
     std::cerr << "[SimEng] -----------------------------" << std::endl;
-    // std::cerr << "[SimEng]\tTLB Reqs: " << tlbReqs_.size() << std::endl;
-    // std::cerr << "[SimEng]\tTLB MSHRs: " << activeTLBMSHRs_ << std::endl;
     std::cerr << "[SimEng]\tCache MSHRs: " << totalActiveMSHRs_ << std::endl;
-    // for (auto& entry : l1MSHRs_) {
-    //   if (entry.second.hasMissed_)
-    //     std::cerr << "[SimEng]\t\t: " << std::hex << entry.first << std::dec
-    //               << " with " << entry.second.associatedRequests_.size()
-    //               << " entries" << std::endl;
-    // }
-    //   std::cerr << std::endl;
-    // std::cerr << "[SimEng]\t\tIdle Entries" << std::endl;
-    // for (auto& subentry : entry.idleEntries_) {
-    //   if (subentry.insn_ != nullptr)
-    //     std::cerr << "[SimEng]\t\t\t- " << subentry.insn_->getSequenceId()
-    //               << "(" << subentry.reqId_ << ")" << std::endl;
-    //   else
-    //     std::cerr << "[SimEng]\t\t\t- "
-    //               << (((1ull << 63) - 1) & subentry.target_->id) << "("
-    //               << subentry.reqId_ << ")" << std::endl;
-    // }
-    // }
     std::cerr << "[SimEng]\tInFlight MMU: " << inFlightRequests_.size()
               << std::endl;
     uint64_t numRead = 0;
@@ -118,72 +98,6 @@ void MMU::tick() {
     processRequests(STR);
     processRequests(LD);
   }
-
-  // while (tlbReqs_.size()) {
-  //   if (tlbReqs_.front().returnCycle_ <= ticks_) {
-  //     if (!tlbReqs_.front().completedReq_) {
-  //       if (print_)
-  //         std::cerr << "[SimEng]\t\tL2 TLB request for " << std::hex
-  //                   << tlbReqs_.front().pageAddr_ << std::dec << std::endl;
-  //       tlbL1_.push_back(tlbReqs_.front().pageAddr_);
-  //       tlbReqs_.front().completedReq_ = true;
-  //       while (tlbL1_.size() > tlbL1Size_) tlbL1_.pop_front();
-  //     }
-  //     bool shouldTransfer = true;
-  //     // If an associated instruction exists, mark its TLB read as complete
-  //     if (tlbReqs_.front().associatedPackets_.front().first != nullptr) {
-  //       if (tlbReqs_.front().associatedPackets_.front().first->insn_ !=
-  //           nullptr) {
-  //         tlbReqs_.front()
-  //             .associatedPackets_.front()
-  //             .first->insn_->setReadTLBRet(true);
-  //         if (print_)
-  //           std::cerr << "[SimEng]\t\t" << std::hex
-  //                     << tlbReqs_.front()
-  //                            .associatedPackets_.front()
-  //                            .first->insn_->getInstructionAddress()
-  //                     << std::dec << " - "
-  //                     << tlbReqs_.front()
-  //                            .associatedPackets_.front()
-  //                            .first->insn_->getSequenceId()
-  //                     << " returning on missed TLB" << std::endl;
-  //         if (tlbReqs_.front()
-  //                 .associatedPackets_.front()
-  //                 .first->insn_->isStoreAddress()) {
-  //           shouldTransfer = false;
-  //           auto reqItr = inFlightRequests_.begin();
-  //           while (reqItr != inFlightRequests_.end()) {
-  //             if ((*reqItr)->reqId_ ==
-  //                 tlbReqs_.front().associatedPackets_.front().first->reqId_)
-  //               break;
-  //             reqItr++;
-  //           }
-  //           if (reqItr != inFlightRequests_.end())
-  //             inFlightRequests_.erase(reqItr);
-  //         }
-  //       }
-  //     }
-  //     // Transfer to loadsStores_ array
-  //     if (shouldTransfer &&
-  //         tlbReqs_.front().associatedPackets_.front().second.size() != 0) {
-  //       loadsStores_[LD].push_back({});
-  //       for (int i = 0;
-  //            i < tlbReqs_.front().associatedPackets_.front().second.size();
-  //            i++) {
-  //         loadsStores_[LD].back().push_back(
-  //             std::move(tlbReqs_.front().associatedPackets_.front().second[i]));
-  //       }
-  //     }
-  //     activeTLBMSHRs_ -=
-  //         tlbReqs_.front().associatedPackets_.front().second.size();
-  //     // Decrement/clear TLB MSHR
-  //     tlbReqs_.front().associatedPackets_.pop_front();
-  //     if (tlbReqs_.front().associatedPackets_.size() == 0) {
-  //       tlbReqs_.pop_front();
-  //     }
-  //   }
-  //   break;
-  // }
 }
 
 void MMU::processRequests(uint8_t type) {
@@ -208,16 +122,6 @@ void MMU::processRequests(uint8_t type) {
           bandwidthUsed_ += (*pkt)->size_;
 
           if (numReqsInCycle_ >= packetLimit_) return;
-
-          // Determine if lacking TLB/Cache MSHRs is blocking the cache
-          // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_ ||
-          //     totalActiveMSHRs_ >= miBufferSize_) {
-          //   // Only allow through those requests already marked as missed
-          //   uint64_t cl = downAlign((*pkt)->vaddr_, cacheLineWidth_);
-          //   if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
-          //     if (!l1MSHRs_.at(cl).hasMissed_) return;
-          //   }
-          // }
 
           issueRequest(std::move(*pkt));
           pkt = memPkts->erase(pkt);
@@ -258,11 +162,6 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
     return requestSuccess::LIMIT;
   }
 
-  // Determine if lacking TLB/Cache MSHRs is blocking the cache
-  // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_) {
-  //   numTLBMSHRBlocks_++;
-  //   return requestSuccess::TLB_MSHR;
-  // } else
   if (totalActiveMSHRs_ >= miBufferSize_) {
     numCacheMSHRBlocks_++;
     return requestSuccess::CACHE_MSHR;
@@ -284,51 +183,11 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
     uop->setPendingTranslation(pendingState::COMPLETE);
   }
 
-  // Check page address in L1 TLB
-  // auto tlbMiss = tlbReqs_.begin();
-  // bool missed = false;
-  // for (int i = 0; i < targets.size(); i++) {
-  // uint64_t pageAddr =
-  //     downAlign(targets[i].vaddr, simeng::OS::defaults::PAGE_SIZE);
-  // if (std::find(tlbL1_.begin(), tlbL1_.end(), pageAddr) == tlbL1_.end()) {
-  //   if (print_)
-  //     std::cerr << "[SimEng]\t\tLoad " << seqId << " missed TLB" <<
-  //     std::endl;
-  //   missed = true;
-
-  //   tlbMiss = tlbReqs_.begin();
-  //   while (tlbMiss != tlbReqs_.end()) {
-  //     if (tlbMiss->pageAddr_ == pageAddr) {
-  //       break;
-  //     }
-  //     tlbMiss++;
-  //   }
-  //   if (tlbMiss == tlbReqs_.end()) {
-  //     if (print_)
-  //       std::cerr << "[SimEng]\t\t\tNew TLB miss for page " << std::hex
-  //                 << pageAddr << std::dec << " with return on cycle "
-  //                 << ticks_ + l2TLBmissPen_ << std::endl;
-  //     // Add as entry
-  //     tlbReqs_.push_back({pageAddr, ticks_ + l2TLBmissPen_, false, {}});
-  //     tlbMiss = tlbReqs_.end() - 1;
-  //   }
-  //   // Current limitation only allows one active TLB miss per uop
-  //   numTLBMisses_++;
-  //   tlbMiss->associatedPackets_.push_back({});
-  //   break;
-  // }
-  // }
-  // if (!missed) {
-  uop->setReadTLBRet(true);
   loadsStores_[LD].push_back({});
-  // }
 
   reqIds_++;
 
   // Initialise space
-  // std::vector<std::unique_ptr<MemPacket>>& memPkts =
-  //     missed ? tlbMiss->associatedPackets_.back().second
-  //            : loadsStores_[LD].back();
   std::vector<std::unique_ptr<MemPacket>>& memPkts = loadsStores_[LD].back();
 
   // Create new inflight request
@@ -354,12 +213,6 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
   // Record total number of requests
   uint16_t totalReqs = static_cast<uint16_t>(memPkts.size());
   inFlightRequests_.back()->totalPacketsRemaining_ = totalReqs;
-  // If missed L1 TLB, increment number of active L1 TLB misses and link
-  // inflight request
-  // if (missed) {
-  //   activeTLBMSHRs_ += totalReqs;
-  //   tlbMiss->associatedPackets_.back().first = newReq;
-  // }
 
   uop->setCycleMemSent(ticks_);
 
@@ -380,16 +233,6 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
       totalActiveMSHRs_ += (l1MSHRs_.at(cl).associatedRequests_.size())
                                ? 1
                                : 1 + l1MSHRs_.at(cl).assocPRFs_;
-      // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-      //           << " in requestRead(" << std::hex << cl << std::dec << ")"
-      //           << std::endl;
-      // for (const auto& ent : l1MSHRs_) {
-      //   if (ent.second.hasMissed_ && ent.second.associatedRequests_.size())
-      //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first << std::dec
-      //               << " " << ent.second.associatedRequests_.size()
-      //               << " associated requests and " << ent.second.assocPRFs_
-      //               << " associated prefetches" << std::endl;
-      // }
     }
     l1MSHRs_.at(cl).associatedRequests_.push_back(newReq);
     l1MSHRs_.at(cl).lastInteraction_ = ticks_;
@@ -403,112 +246,7 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
 }
 
 requestSuccess MMU::requestPrefetch(uint64_t vAddr, uint32_t size) {
-  // Determine if lacking TLB/Cache MSHRs is blocking the cache
   requestSuccess retSucc = requestSuccess::SUCCESS;
-  // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_) {
-  //   numTLBMSHRBlocks_++;
-  //   retSucc = requestSuccess::TLB_MSHR;
-  //   if (print_)
-  //     std::cerr << "[SimEng]\t\tPrefetch " << std::hex << vAddr << std::dec
-  //               << " blocked by TLB MSHRs" << std::endl;
-  // } else if (totalActiveMSHRs_ >= miBufferSize_ ||
-  //            uniqueActiveMSHRs_ >= moBufferSize_) {
-  //   numCacheMSHRBlocks_++;
-  //   retSucc = requestSuccess::CACHE_MSHR;
-  //   if (print_)
-  //     std::cerr << "[SimEng]\t\tPrefetch " << std::hex << vAddr << std::dec
-  //               << " blocked by Cache MSHRs" << std::endl;
-  // }
-
-  // if (retSucc != requestSuccess::SUCCESS) {
-  //   prefetchQueue_.push_back({vAddr, size});
-  //   return retSucc;
-  // }
-
-  // auto tlbMiss = tlbReqs_.begin();
-  // bool missed = false;
-  // uint64_t pageAddr = downAlign(vAddr, simeng::OS::defaults::PAGE_SIZE);
-  // if (std::find(tlbL1_.begin(), tlbL1_.end(), pageAddr) == tlbL1_.end()) {
-  //   if (print_)
-  //     std::cerr << "[SimEng]\t\tPrefetch " << std::hex << vAddr << std::dec
-  //               << " missed TLB" << std::endl;
-  //   missed = true;
-
-  //   tlbMiss = tlbReqs_.begin();
-  //   while (tlbMiss != tlbReqs_.end()) {
-  //     if (tlbMiss->pageAddr_ == pageAddr) {
-  //       break;
-  //     }
-  //     tlbMiss++;
-  //   }
-  //   if (tlbMiss == tlbReqs_.end()) {
-  //     if (print_)
-  //       std::cerr << "[SimEng]\t\t\tNew TLB miss for page " << std::hex
-  //                 << pageAddr << std::dec << " with return on cycle "
-  //                 << ticks_ + l2TLBmissPen_ << std::endl;
-  //     // Add as entry
-  //     tlbReqs_.push_back({pageAddr, ticks_ + l2TLBmissPen_, false, {}});
-  //     tlbMiss = tlbReqs_.end() - 1;
-  //   }
-  //   // Current limitation only allows one active TLB miss per uop
-  //   numTLBMisses_++;
-  //   tlbMiss->associatedPackets_.push_back({});
-  // } else {
-  //   loadsStores_[PRF].push_back({});
-  // }
-
-  // if (missed) {
-  //   // Communicate to prefetcher that a TLB miss has occured for the prefetch
-  //   signalPFQClear_();
-  // }
-
-  // reqIds_++;
-
-  // // Initialise space
-  // std::vector<std::unique_ptr<MemPacket>>& memPkts =
-  //     missed ? tlbMiss->associatedPackets_.back().second
-  //            : loadsStores_[PRF].back();
-
-  // // Create target
-  // const simeng::memory::MemoryAccessTarget target = {vAddr, size};
-
-  // // Create new inflight request
-  // std::shared_ptr<reqEntry> newReq =
-  //     std::make_shared<reqEntry>(reqIds_, 0, nullptr);
-  // inFlightRequests_.push_back(newReq);
-
-  // // Generate requests
-  // createReadMemPackets(target, memPkts, reqIds_, 0, true);
-  // // Mark MemPackets as prefetches
-  // for (int i = 0; i < memPkts.size(); i++) {
-  //   memPkts[i]->markAsPrefetch();
-  // }
-
-  // // Record total number of requests
-  // uint16_t totalReqs = static_cast<uint16_t>(memPkts.size());
-  // inFlightRequests_.back()->totalPacketsRemaining_ = totalReqs;
-  // // If missed L1 TLB, increment number of active L1 TLB misses and link
-  // // inflight request
-  // if (missed) {
-  //   activeTLBMSHRs_ += totalReqs;
-  //   inFlightRequests_.pop_back();
-  // } else {
-  //   // Match or create MSHR for CLs accessed
-  //   for (int i = 0; i < memPkts.size(); i++) {
-  //     uint64_t cl = downAlign(memPkts[i]->vaddr_, cacheLineWidth_);
-  //     if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
-  //       l1MSHRs_[cl] = {false, {}};
-  //     }
-  //     l1MSHRs_.at(cl).associatedRequests_.push_back(newReq);
-  //     // Update mshr counts if entry has missed
-  //     if (l1MSHRs_.at(cl).hasMissed_) totalActiveMSHRs_++;
-  //   }
-  // }
-
-  // if (print_)
-  //   std::cerr << "[SimEng]\t\tPrefetch " << std::hex << vAddr << std::dec <<
-  //   "("
-  //             << reqIds_ << ") with " << totalReqs << " reqs" << std::endl;
   return retSucc;
 }
 
@@ -526,10 +264,6 @@ requestSuccess MMU::requestWrite(const std::shared_ptr<Instruction>& uop,
   if (loadsStores_[STR].size() >= storeRequestLimit_)
     return requestSuccess::LIMIT;
 
-  // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_) {
-  //   numTLBMSHRBlocks_++;
-  //   return requestSuccess::TLB_MSHR;
-  // } else
   if (totalActiveMSHRs_ >= miBufferSize_) {
     numCacheMSHRBlocks_++;
     return requestSuccess::CACHE_MSHR;
@@ -602,16 +336,6 @@ requestSuccess MMU::requestWrite(const std::shared_ptr<Instruction>& uop,
       totalActiveMSHRs_ += (l1MSHRs_.at(cl).associatedRequests_.size())
                                ? 1
                                : 1 + l1MSHRs_.at(cl).assocPRFs_;
-      // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-      //           << " in requestWrite(" << std::hex << cl << std::dec << ")"
-      //           << std::endl;
-      // for (const auto& ent : l1MSHRs_) {
-      //   if (ent.second.hasMissed_ && ent.second.associatedRequests_.size())
-      //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first << std::dec
-      //               << " " << ent.second.associatedRequests_.size()
-      //               << " associated requests and " << ent.second.assocPRFs_
-      //               << " associated prefetches" << std::endl;
-      // }
     }
     l1MSHRs_.at(cl).associatedRequests_.push_back(newReq);
     l1MSHRs_.at(cl).lastInteraction_ = ticks_;
@@ -638,10 +362,6 @@ requestSuccess MMU::requestWrite(
     if (loadsStores_[STR].size() >= storeRequestLimit_)
       return requestSuccess::LIMIT;
 
-    // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_) {
-    //   numTLBMSHRBlocks_++;
-    //   return requestSuccess::TLB_MSHR;
-    // } else
     if (totalActiveMSHRs_ >= miBufferSize_) {
       numCacheMSHRBlocks_++;
       return requestSuccess::CACHE_MSHR;
@@ -706,16 +426,6 @@ requestSuccess MMU::requestWrite(
       totalActiveMSHRs_ += (l1MSHRs_.at(cl).associatedRequests_.size())
                                ? 1
                                : 1 + l1MSHRs_.at(cl).assocPRFs_;
-      // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-      //           << " in requestWrite(" << std::hex << cl << std::dec << ")"
-      //           << std::endl;
-      // for (const auto& ent : l1MSHRs_) {
-      //   if (ent.second.hasMissed_ && ent.second.associatedRequests_.size())
-      //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first << std::dec
-      //               << " " << ent.second.associatedRequests_.size()
-      //               << " associated requests and " << ent.second.assocPRFs_
-      //               << " associated prefetches" << std::endl;
-      // }
     }
     l1MSHRs_.at(cl).associatedRequests_.push_back(newReq);
     l1MSHRs_.at(cl).lastInteraction_ = ticks_;
@@ -772,16 +482,6 @@ requestSuccess MMU::requestWrite(const MemoryAccessTarget& target,
       totalActiveMSHRs_ += (l1MSHRs_.at(cl).associatedRequests_.size())
                                ? 1
                                : 1 + l1MSHRs_.at(cl).assocPRFs_;
-      // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-      //           << " in requestWrite(" << std::hex << cl << std::dec << ")"
-      //           << std::endl;
-      // for (const auto& ent : l1MSHRs_) {
-      //   if (ent.second.hasMissed_ && ent.second.associatedRequests_.size())
-      //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first << std::dec
-      //               << " " << ent.second.associatedRequests_.size()
-      //               << " associated requests and " << ent.second.assocPRFs_
-      //               << " associated prefetches" << std::endl;
-      // }
     }
     l1MSHRs_.at(cl).associatedRequests_.push_back(newReq);
     l1MSHRs_.at(cl).lastInteraction_ = ticks_;
@@ -805,20 +505,10 @@ void MMU::requestInstrRead(const MemoryAccessTarget& target) {
 requestSuccess MMU::requestTranslation(
     const std::shared_ptr<Instruction>& uop) {
 
-  // Determine if lacking TLB/Cache MSHRs is blocking the cache
-  // if (activeTLBMSHRs_ >= maxL1TLBMSHRs_) {
-  //   numTLBMSHRBlocks_++;ƒ
-  //   return requestSuccess::TLB_MSHR;
-  // } else
   if (totalActiveMSHRs_ >= miBufferSize_) {
     numCacheMSHRBlocks_++;
     return requestSuccess::CACHE_MSHR;
   }
-  // else if (totalActiveMSHRs_ >= miBufferSize_ ||
-  //            uniqueActiveMSHRs_ >= moBufferSize_) {
-  //   numCacheMSHRBlocks_++;
-  //   return requestSuccess::CACHE_MSHR;
-  // }
 
   const auto& targets = uop->getGeneratedAddresses();
   if (uop->getPendingTranslation() != pendingState::COMPLETE) {
@@ -836,102 +526,6 @@ requestSuccess MMU::requestTranslation(
     uop->setPendingTranslation(pendingState::COMPLETE);
   }
 
-  // Check page address in L1 TLB
-  // auto tlbMiss = tlbReqs_.begin();
-  // bool missed = false;
-  // for (int i = 0; i < targets.size(); i++) {
-  //   uint64_t pageAddr =
-  //       downAlign(targets[i].vaddr, simeng::OS::defaults::PAGE_SIZE);
-  //   if (std::find(tlbL1_.begin(), tlbL1_.end(), pageAddr) == tlbL1_.end()) {
-  //     if (print_)
-  //       std::cerr << "[SimEng]\t\tStore Addr " << seqId << " missed TLB"
-  //                 << std::endl;
-  //     missed = true;
-
-  //     tlbMiss = tlbReqs_.begin();
-  //     while (tlbMiss != tlbReqs_.end()) {
-  //       if (tlbMiss->pageAddr_ == pageAddr) {
-  //         break;
-  //       }
-  //       tlbMiss++;
-  //     }
-  //     if (tlbMiss == tlbReqs_.end()) {
-  //       if (print_)
-  //         std::cerr << "[SimEng]\t\t\tNew TLB miss for page " << std::hex
-  //                   << pageAddr << std::dec << " with return on cycle "
-  //                   << ticks_ + l2TLBmissPen_ << std::endl;
-  //       // Add as entry
-  //       tlbReqs_.push_back({pageAddr, ticks_ + l2TLBmissPen_, false, {}});
-  //       tlbMiss = tlbReqs_.end() - 1;
-  //     }
-  //     // Current limitation only allows one active TLB miss per uop
-  //     numTLBMisses_++;
-  //     tlbMiss->associatedPackets_.push_back({});
-  //     break;
-  //   }
-  // }
-  // if (!missed) {
-  // if (print_)
-  //   std::cerr << "[SimEng]\t\tStore Addr " << seqId << " hit L1 TLB"
-  //             << std::endl;
-  uop->setReadTLBRet(true);
-  // loadsStores_[LD].push_back({});
-  // } else {
-  //   reqIds_++;
-
-  //   // Initialise space
-  //   // std::vector<std::unique_ptr<MemPacket>>& memPkts =
-  //   //     missed ? tlbMiss->associatedPackets_.back().second
-  //   //            : loadsStores_[LD].back();
-
-  //   // Create new inflight request
-  //   std::shared_ptr<reqEntry> newReq =
-  //       std::make_shared<reqEntry>(reqIds_, 0, uop);
-  //   inFlightRequests_.push_back(newReq);
-
-  //   // Generate requests
-  //   uint16_t orderId = 0;
-  //   for (int i = 0; i < targets.size(); i++) {
-  //     createReadMemPackets(targets[i],
-  //                          tlbMiss->associatedPackets_.back().second,
-  //                          reqIds_, orderId, true);
-  //     orderId++;
-  //   }
-
-  //   for (int i = 0; i < tlbMiss->associatedPackets_.back().second.size();
-  //   i++) {
-  //     tlbMiss->associatedPackets_.back().second[i]->markAsStoreAddr();
-  //     // Zero size the requests to ensure no bandwith is incorrectly consumed
-  //     tlbMiss->associatedPackets_.back().second[i]->size_ = 0;
-  //   }
-
-  //   // Record total number of requests
-  //   uint16_t totalReqs =
-  //       static_cast<uint16_t>(tlbMiss->associatedPackets_.back().second.size());
-  //   inFlightRequests_.back()->totalPacketsRemaining_ = totalReqs;
-  //   // If missed L1 TLB, increment number of active L1 TLB misses and link
-  //   // inflight request
-  //   if (missed) {
-  //     activeTLBMSHRs_ += totalReqs;
-  //     tlbMiss->associatedPackets_.back().first = newReq;
-  //   }
-
-  //   uop->setCycleMemSent(ticks_);
-
-  //   // Match or create MSHR for CLs accessed
-  //   // for (int i = 0; i < memPkts.size(); i++) {
-  //   //   uint64_t cl = downAlign(memPkts[i]->vaddr_, cacheLineWidth_);
-  //   //   if (l1MSHRs_.find(cl) == l1MSHRs_.end()) {
-  //   //     l1MSHRs_[cl] = {false, {}};
-  //   //   }
-  //   //   l1MSHRs_.at(cl).associatedRequests_.push_back(newReq);
-  //   //   // Update mshr counts if entry has missed
-  //   //   if (l1MSHRs_.at(cl).hasMissed_) totalActiveMSHRs_++;
-  //   // }
-  //   if (print_)
-  //     std::cerr << "[SimEng]\t\tStore Addr " << seqId << "(" << reqIds_
-  //               << ") with " << totalReqs << " reqs" << std::endl;
-  // }
   return requestSuccess::SUCCESS;
 }
 
@@ -942,7 +536,6 @@ const span<MemoryReadResult> MMU::getCompletedInstrReads() const {
 
 void MMU::supplyDelayedTranslation(uint64_t vaddr, uint64_t paddr) {
   uint64_t alignedVaddr = downAlign(vaddr, simeng::OS::defaults::PAGE_SIZE);
-  // uint64_t alignedPaddr = downAlign(paddr, simeng::OS::defaults::PAGE_SIZE);
   auto it = pendingRequests_.find(alignedVaddr);
   if (it != pendingRequests_.end()) {
     // Check for translation failure
@@ -1040,21 +633,6 @@ std::shared_ptr<Port<std::unique_ptr<MemPacket>>> MMU::initPort() {
           mshrItr = l1MSHRs_.at(pktCL).associatedRequests_.erase(mshrItr);
           if (l1MSHRs_.at(pktCL).hasMissed_) {
             totalActiveMSHRs_--;
-            // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-            //           << " in initPort(" << std::hex << pktCL << std::dec <<
-            //           ")"
-            //           << std::endl;
-            // for (const auto& ent : l1MSHRs_) {
-            //   if (ent.second.hasMissed_ &&
-            //       ent.second.associatedRequests_.size())
-            //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first <<
-            //     std::dec
-            //               << " " << ent.second.associatedRequests_.size()
-            //               << " associated requests and "
-            //               << ent.second.assocPRFs_ << " associated
-            //               prefetches"
-            //               << std::endl;
-            // }
             if (print_)
               std::cerr << "[SimEng]\t\t\t\t" << std::hex << pktCL << std::dec
                         << " MSHR deducted from "
@@ -1069,8 +647,6 @@ std::shared_ptr<Port<std::unique_ptr<MemPacket>>> MMU::initPort() {
       if (l1MSHRs_.at(pktCL).associatedRequests_.size() == 0) {
         if (l1MSHRs_.at(pktCL).hasMissed_) {
           totalActiveMSHRs_ -= l1MSHRs_.at(pktCL).assocPRFs_;
-          // std::cerr << "[SimEng]\t\t\tMSHR removed leaving "
-          //           << totalActiveMSHRs_ << " active MSHRs" << std::endl;
         }
         l1MSHRs_.erase(pktCL);
       }
@@ -1155,7 +731,7 @@ void MMU::issueRequest(std::unique_ptr<MemPacket> request,
               << (((1ull << 63) - 1) & request->insnSeqId_) << std::dec << ":"
               << std::hex << request->vaddr_ << std::dec << std::endl;
 
-  // TLB miss and consult the page table.
+  // Translate the address (the page table is consulted directly)
   uint64_t paddr = (delayedTranslation != std::numeric_limits<uint64_t>::max())
                        ? delayedTranslation
                        : translate_(request->vaddr_, tid_, false);
@@ -1214,14 +790,6 @@ bool MMU::isAligned(const MemoryAccessTarget& target) const {
   uint64_t endAddr = target.vaddr + target.size - 1;
   // If start and end address down align to same value (w.r.t cache line
   // width), then memory target is aligned.
-  // std::cerr << "\t" << std::hex << startAddr << std::dec << "("
-  //           << cacheLineWidth_ << "):" << std::hex
-  //           << downAlign(startAddr, cacheLineWidth_) << std::dec <<
-  //           std::endl;
-  // std::cerr << "\t" << std::hex << endAddr << std::dec << "(" <<
-  // cacheLineWidth_
-  //           << "):" << std::hex << downAlign(endAddr, cacheLineWidth_)
-  //           << std::dec << std::endl;
   return (downAlign(startAddr, cacheLineWidth_) ==
           downAlign(endAddr, cacheLineWidth_));
 }
@@ -1338,26 +906,6 @@ void MMU::supplyLoadInsnData(const uint64_t rId) {
   // Get map of all packets, grouped by packetOrderId
   auto& packets = readResponses_.at(rId);
 
-  // bool foundFault = false;
-  // for (const auto& pkts : packets) {
-  //   for (const auto& pkt : pkts.second) {
-  //     if (pkt->isFaulty()) {
-  //       foundFault = true;
-  //       break;
-  //     }
-  //   }
-  // }
-  // if (foundFault == false && insn->getmissedCache()) {
-  //   if (print_)
-  //     std::cerr << "[SimEng]\t\t\tLoad took too long ("
-  //               << (*reqItr)->insn_->getCycleMemSent() << ":"
-  //               << ticks_ - (*reqItr)->insn_->getCycleMemSent() << ") - "
-  //               << insn->getSequenceId() << "(" << rId << ")" << std::endl;
-  //   inFlightRequests_.erase(reqItr);
-  //   return;
-  // } else {
-  //   insn->setmissedCache(false);
-  // }
   for (size_t i = 0; i < packets.size(); i++) {
     // Get vector containing all packets associated to a single target
     auto& pktVec = packets[i];
@@ -1415,16 +963,6 @@ void MMU::markMiss(uint64_t vAddr, uint8_t type) {
           (type == 3 && l1MSHRs_.at(cl).associatedRequests_.size())) {
         totalActiveMSHRs_ += l1MSHRs_.at(cl).associatedRequests_.size() +
                              l1MSHRs_.at(cl).assocPRFs_;
-        // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-        //           << " in markMiss(" << std::hex << cl << std::dec << ")"
-        //           << std::endl;
-        // for (const auto& ent : l1MSHRs_) {
-        //   if (ent.second.hasMissed_ && ent.second.associatedRequests_.size())
-        //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first << std::dec
-        //               << " " << ent.second.associatedRequests_.size()
-        //               << " associated requests and " << ent.second.assocPRFs_
-        //               << " associated prefetches" << std::endl;
-        // }
       }
 
       if (print_) {
@@ -1439,7 +977,7 @@ void MMU::markMiss(uint64_t vAddr, uint8_t type) {
                   << " MSHR marked as missed, adding "
                   << l1MSHRs_.at(cl).associatedRequests_.size() +
                          l1MSHRs_.at(cl).assocPRFs_
-                  << " requests to the activeTLBMSHRs_ count" << std::endl;
+                  << " requests to the totalActiveMSHRs_ count" << std::endl;
         for (const auto& req : l1MSHRs_.at(cl).associatedRequests_) {
           std::cerr << "[SimEng]\t\t\t\t\t" << std::hex << req->reqId_
                     << std::dec << std::endl;
@@ -1466,18 +1004,6 @@ void MMU::notifyPrefetch(uint64_t paddr, uint64_t vaddr, uint64_t size) {
   if (l1MSHRs_.at(vaddr).hasMissed_ &&
       l1MSHRs_.at(vaddr).associatedRequests_.size()) {
     totalActiveMSHRs_++;
-    // std::cerr << "[SimEng]\tMSHR count at " << totalActiveMSHRs_
-    //           << " in notifyPrefetch(" << std::hex << vaddr << std::dec <<
-    //           ")"
-    //           << std::endl;
-    // for (const auto& ent : l1MSHRs_) {
-    //   if (ent.second.hasMissed_ && ent.second.associatedRequests_.size())
-    //     std::cerr << "[SimEng]\t\t" << std::hex << ent.first << std::dec << "
-    //     "
-    //               << ent.second.associatedRequests_.size()
-    //               << " associated requests and " << ent.second.assocPRFs_
-    //               << " associated prefetches" << std::endl;
-    // }
   }
 }
 }  // namespace memory

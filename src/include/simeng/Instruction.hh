@@ -94,8 +94,6 @@ class Instruction {
       pendingTranslation_ = pendingTranslation;
   }
 
-  void setReadTLBRet(bool readTLBRet) { readTLBRet_ = readTLBRet; }
-  bool getReadTLBRet() const { return readTLBRet_; }
   void setCycleMemSent(uint64_t cycleMemSent) { cycleMemSent_ = cycleMemSent; }
   uint64_t getCycleMemSent() const { return cycleMemSent_; }
   void setCycleMemRecv(uint64_t cycleMemRecv) { cycleMemRecv_ = cycleMemRecv; }
@@ -331,7 +329,6 @@ class Instruction {
 
   memory::pendingState pendingTranslation_ = memory::pendingState::NONE;
 
-  bool readTLBRet_ = false;
   uint64_t cycleMemSent_ = 0;
   uint64_t cycleMemRecv_ = 0;
 

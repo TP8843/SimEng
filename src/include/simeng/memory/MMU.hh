@@ -25,7 +25,6 @@ enum class requestSuccess {
   SUCCESS = 0,
   LIMIT,
   TRANSLATION,
-  TLB_MSHR,
   CACHE_MSHR,
 };
 
@@ -48,18 +47,6 @@ struct reqEntry {
 
   /** Whether a memory access associated with this entry has failed. */
   bool failed_ = false;
-};
-
-struct tlbMSHR {
-  uint64_t pageAddr_ = 0;
-
-  uint64_t returnCycle_ = 0;
-
-  bool completedReq_ = false;
-
-  std::deque<std::pair<std::shared_ptr<reqEntry>,
-                       std::vector<std::unique_ptr<MemPacket>>>>
-      associatedPackets_ = {};
 };
 
 struct cacheMSHR {
@@ -132,8 +119,6 @@ class MMU {
   uint64_t getNumDataReads() const { return numDataReads_; }
   uint64_t getNumDataWrites() const { return numDataWrites_; }
   uint64_t getNumInsnReads() const { return numInsnReads_; }
-  // uint64_t getNumL1DTLBMisses() const { return numTLBMisses_; }
-  // uint64_t getNumTLBMSHRBlocks() const { return numTLBMSHRBlocks_; }
   std::unordered_map<uint64_t, uint64_t> getNumInFlightRequestsTally_() const {
     return numInFlightRequestsTally_;
   }
@@ -191,23 +176,6 @@ class MMU {
    */
   void supplyLoadInsnData(const uint64_t insnSeqId);
 
-  /** A map containing all load instructions waiting for their results.
-   * Key = Instruction sequenceID
-   * Value = reqEntry struct */
-  // std::map<uint64_t, reqEntry> requestedLoads_;
-  // std::map<uint64_t, reqEntry> requestedTags_;
-
-  /** Map containing all read response packets before they have been added to
-   * their associated instruction.
-   * Key = Instruction sequenceID
-   * Value = map containing all responses for a specific instruction
-   *            Key = packetOrderID
-   *            Value = Vector of 1 or more packets, depending on if the request
-   *                    was split */
-  // std::map<uint64_t,
-  //          std::map<uint16_t, std::vector<std::unique_ptr<MemPacket>>>>
-  //     readResponses_;
-
   /** A map of virtual addresses to SimEng MemPacket objects helf whilst a
    * address translation is being retrieved asynchronously. */
   std::map<uint64_t, std::vector<std::unique_ptr<MemPacket>>> pendingRequests_;
@@ -216,16 +184,8 @@ class MMU {
   std::unordered_map<uint64_t, std::vector<std::shared_ptr<MemoryAccessTarget>>>
       pendingMemRequests_;
 
-  /** A map containing all store instructions waiting for their results.
-   * Key = Instruction sequenceID
-   * Value = reqEntry struct */
-  // std::map<uint64_t, reqEntry> requestedStores_;
-
   /** A vector containing all completed Instruction read requests. */
   std::vector<MemoryReadResult> completedInstrReads_;
-
-  /** The number of pending data requests. */
-  // uint64_t pendingDataRequests_ = 0;
 
   /** TID of the process currently communicating with this MMU. */
   uint64_t tid_ = 0;
@@ -247,22 +207,9 @@ class MMU {
   uint16_t bandwidthUsed_ = 0;
   uint16_t prfBandwith = 0;
 
-  // std::deque<uint64_t> tlbL1_;
-  // uint16_t tlbL1Size_ = 16;
-  // std::deque<tlbMSHR> tlbReqs_;
-  // std::deque<uint64_t> tlbL2_;
-  // uint64_t l2TLBmissPen_ = 8;
-  // uint64_t maxL1TLBMSHRs_ = 8;
-  // uint64_t activeTLBMSHRs_ = 0;
-  // uint64_t numTLBMisses_ = 0;
-  // uint64_t numTLBMSHRBlocks_ = 0;
-
   std::unordered_map<uint64_t, cacheMSHR> l1MSHRs_;
-  // uint64_t moBufferSize_ = 4;
-  // uint64_t uniqueActiveMSHRs_ = 0;
   uint64_t miBufferSize_ = 43;
   uint64_t totalActiveMSHRs_ = 0;
-  // uint64_t assumedCacheMissedCycles_ = 46;
   uint64_t numCacheMisses_ = 0;
   uint64_t numCacheMSHRBlocks_ = 0;
 
@@ -299,8 +246,7 @@ class MMU {
    * individual load and store pipes. */
   bool exclusiveRequests_;
 
-  /** Callback function which invokes the OS for translation on
-   * TLB misses. */
+  /** Callback function which invokes the OS to translate a virtual address */
   VAddrTranslator translate_;
 
   std::function<void()> signalPFQClear_;
