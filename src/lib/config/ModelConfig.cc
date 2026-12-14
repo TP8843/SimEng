@@ -27,6 +27,49 @@ namespace AARCH64Opcode {
 #include "AArch64GenInstrInfo.inc"
 }  // namespace AARCH64Opcode
 
+/** Config keys that have been removed or renamed, mapped to the message
+ * printed when one is found in a config file. */
+const std::unordered_map<std::string, std::string> retiredKeys = {
+    {"Process-Image:Mmap-Size",
+     "has been removed; mmap regions are now allocated from the process's "
+     "virtual address space"},
+    {"L1-Data-Memory", "has been removed; data accesses now go through the MMU"},
+    {"L1-Instruction-Memory",
+     "has been removed; instruction fetches now go through the MMU"},
+    {"LSQ-L1-Interface:Access-Latency", "has been removed"},
+    {"Branch-Predictor:RAS-entries",
+     "has been renamed to 'Branch-Predictor:RAS-Entries'"}};
+
+/** Walk `node` against `expectation`, writing a warning to `out` for every
+ * config key that has no matching expectation. */
+void warnUnusedKeys(const ExpectationNode& expectation, ryml::ConstNodeRef node,
+                    const std::string& path, std::ostream& out) {
+  if (!node.is_map()) return;
+  for (ryml::ConstNodeRef child : node.children()) {
+    std::string key(child.key().data(), child.key().size());
+    std::string fullKey = path + key;
+    // Prefer an exact key match, falling back to a wildcard expectation
+    const ExpectationNode* match = nullptr;
+    for (const auto& exp : expectation.getChildren()) {
+      if (exp.getKey() == key) {
+        match = &exp;
+        break;
+      }
+      if (exp.getKey() == wildcard) match = &exp;
+    }
+    if (match == nullptr) {
+      auto retired = retiredKeys.find(fullKey);
+      out << "[SimEng:ModelConfig] Warning: config option '" << fullKey << "' "
+          << (retired != retiredKeys.end() ? retired->second
+                                           : "is not used and will be ignored")
+          << std::endl;
+      continue;
+    }
+    // Sequence entries are values, not keys, so don't descend into them
+    if (!match->isSequence()) warnUnusedKeys(*match, child, fullKey + ":", out);
+  }
+}
+
 ModelConfig::ModelConfig(std::string path) {
   // Reset ryml::Tree used to represent the config file
   configTree_.clear();
@@ -48,6 +91,7 @@ ModelConfig::ModelConfig(std::string path) {
   // Set the expectations of the config file and validate the config values
   // within the passed config file
   setExpectations();
+  warnUnusedKeys(expectations_, configTree_.rootref(), "", std::cerr);
   validate();
 }
 
@@ -182,6 +226,7 @@ void ModelConfig::addConfigOptions(std::string config) {
   // validation/checks
   recursiveAdd(tree.rootref(), configTree_.root_id());
   setExpectations();
+  warnUnusedKeys(expectations_, tree.crootref(), "", std::cerr);
 
   // If the config additions result in a smaller config tree then errors can
   // occur where node ids are greater than the size of the ryml::Tree. To

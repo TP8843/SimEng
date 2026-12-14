@@ -495,4 +495,32 @@ TEST(ConfigTest, DramSizeLowerBound) {
       "Invalid \"Heap-Size\" value of \"0\"");
 }
 
+// Keys the config doesn't expect are reported on stderr and ignored, with
+// specific messages for removed and renamed keys; valid keys stay silent
+TEST(ConfigTest, UnusedKeyWarnings) {
+  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
+  const std::string prefix = "[SimEng:ModelConfig] Warning: config option ";
+
+  testing::internal::CaptureStderr();
+  simeng::config::SimInfo::addToConfig("{Core: {Clock-Frequency-GHz: 2.0}}");
+  EXPECT_EQ(testing::internal::GetCapturedStderr(), "");
+
+  testing::internal::CaptureStderr();
+  simeng::config::SimInfo::addToConfig(
+      "{Made-Up-Section: {Foo: 1}, Ports: {0: {Bogus: 1}}, "
+      "Process-Image: {Mmap-Size: 100}, Branch-Predictor: {RAS-entries: 8}}");
+  std::string err = testing::internal::GetCapturedStderr();
+  EXPECT_NE(err.find(prefix + "'Made-Up-Section' is not used"),
+            std::string::npos);
+  EXPECT_NE(err.find(prefix + "'Ports:0:Bogus' is not used"),
+            std::string::npos);
+  EXPECT_NE(err.find(prefix + "'Process-Image:Mmap-Size' has been removed"),
+            std::string::npos);
+  EXPECT_NE(err.find(prefix + "'Branch-Predictor:RAS-entries' has been "
+                              "renamed to 'Branch-Predictor:RAS-Entries'"),
+            std::string::npos);
+  // Only the four unknown keys are reported
+  EXPECT_EQ(std::count(err.begin(), err.end(), '\n'), 4);
+}
+
 }  // namespace
