@@ -132,15 +132,15 @@ class RegisterValue {
 };
 
 inline bool operator==(const RegisterValue& lhs, const RegisterValue& rhs) {
-  if (lhs.size() == rhs.size()) {
-    auto lhV = lhs.getAsVector<char>();
-    auto rhV = rhs.getAsVector<char>();
-    for (size_t i = 0; i < lhs.size(); i++) {
-      if (lhV[i] != rhV[i]) return false;
-    }
-    return true;
+  if (lhs.size() != rhs.size()) return false;
+  if (lhs.size() == 0) return true;
+  
+  auto lhV = lhs.getAsVector<char>();
+  auto rhV = rhs.getAsVector<char>();
+  for (size_t i = 0; i < lhs.size(); i++) {
+    if (lhV[i] != rhV[i]) return false;
   }
-  return false;
+  return true;
 }
 
 }  // namespace simeng
