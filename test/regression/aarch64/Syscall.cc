@@ -49,7 +49,8 @@ TEST_P(Syscall, getcwd) {
 }
 
 TEST_P(Syscall, ioctl) {
-  // TIOCGWINSZ: test it returns zero and sets the output to anything
+  // TIOCGWINSZ on the captured stdout fails with ENOTTY, and leaves argp
+  // untouched
   initialHeapData_.resize(8);
   memset(initialHeapData_.data(), -1, 8);
   RUN_AARCH64(R"(
@@ -65,13 +66,11 @@ TEST_P(Syscall, ioctl) {
     mov x8, #29
     svc #0
   )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(0), 0);
-  // Winsize changes between inside and outside of RUN_AARCH64 statement hence
-  // we cannot reliably test against a known value
-  EXPECT_NE(getMemoryValue<uint16_t>(process_->getHeapStart() + 0), -1);
-  EXPECT_NE(getMemoryValue<uint16_t>(process_->getHeapStart() + 2), -1);
-  EXPECT_NE(getMemoryValue<uint16_t>(process_->getHeapStart() + 4), -1);
-  EXPECT_NE(getMemoryValue<uint16_t>(process_->getHeapStart() + 6), -1);
+  // stdout is captured by the fixture during the run (fd 1 is a file), so
+  // TIOCGWINSZ fails with ENOTTY, as on Linux, and argp is left untouched
+  EXPECT_EQ(getGeneralRegister<int64_t>(0), -25);  // -ENOTTY
+  // argp untouched on failure
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart()), ~0ull);
 }
 
 TEST_P(Syscall, ftruncate) {
@@ -190,7 +189,7 @@ TEST_P(Syscall, faccessat) {
     svc #0
     mov x23, x0
 
-    # faccessat(AT_FDCWD, filepath, X_OK, 0) = -1
+    # faccessat(AT_FDCWD, filepath, X_OK, 0) = -EACCES
     # File targeted isn't executable
     mov x0, #-100
     mov x1, x20
@@ -200,7 +199,7 @@ TEST_P(Syscall, faccessat) {
     svc #0
     mov x24, x0
 
-    # faccessat(AT_FDCWD, wrongFilepath, F_OK, 0) = -1
+    # faccessat(AT_FDCWD, wrongFilepath, F_OK, 0) = -ENOENT
     mov x0, #-100
     add x1, x20, #4
     mov x2, #0
@@ -212,8 +211,8 @@ TEST_P(Syscall, faccessat) {
   EXPECT_EQ(getGeneralRegister<int64_t>(21), 0);
   EXPECT_EQ(getGeneralRegister<int64_t>(22), 0);
   EXPECT_EQ(getGeneralRegister<int64_t>(23), 0);
-  EXPECT_EQ(getGeneralRegister<int64_t>(24), -1);
-  EXPECT_EQ(getGeneralRegister<int64_t>(25), -1);
+  EXPECT_EQ(getGeneralRegister<int64_t>(24), -13);  // -EACCES
+  EXPECT_EQ(getGeneralRegister<int64_t>(25), -2);   // -ENOENT
   // Delete output file after running test
   unlink(filepath);
 
@@ -706,6 +705,74 @@ TEST_P(Syscall, filenotfound) {
   EXPECT_EQ(getGeneralRegister<int64_t>(0), -2);
 }
 
+// Errors from failed host calls reach the program as -<Linux errno>, and the
+// failed calls leave guest memory untouched
+TEST_P(Syscall, hostErrorCodes) {
+  const char filepath[] = SIMENG_AARCH64_TEST_ROOT "/data/input.txt";
+  // Heap layout: [0, 8) ioctl argp, [8, 16) read/getdents64 buffer,
+  // [16, ...) filepath. The buffers are filled with 0xFF
+  initialHeapData_.assign(16 + strlen(filepath) + 1, -1);
+  memcpy(initialHeapData_.data() + 16, filepath, strlen(filepath) + 1);
+
+  RUN_AARCH64(R"(
+    # Get heap address
+    mov x0, 0
+    mov x8, 214
+    svc #0
+    mov x20, x0
+
+    # <wo> = openat(AT_FDCWD, filepath, O_WRONLY)
+    mov x0, -100
+    add x1, x20, #16
+    mov x2, #1
+    mov x3, #0
+    mov x8, #56
+    svc #0
+    mov x21, x0
+
+    # read(<wo>, heap + 8, 8) = -EBADF: the fd is valid but write-only, so
+    # the host read fails
+    mov x0, x21
+    add x1, x20, #8
+    mov x2, #8
+    mov x8, #63
+    svc #0
+    mov x22, x0
+
+    # <ro> = openat(AT_FDCWD, filepath, O_RDONLY)
+    mov x0, -100
+    add x1, x20, #16
+    mov x2, #0
+    mov x3, #0
+    mov x8, #56
+    svc #0
+    mov x23, x0
+
+    # getdents64(<ro>, heap + 8, 8) = -ENOTDIR: a regular file
+    mov x0, x23
+    add x1, x20, #8
+    mov x2, #8
+    mov x8, #61
+    svc #0
+    mov x24, x0
+
+    # ioctl(fd=1, request=TCSETS (unsupported), argp=heap) = -ENOTTY
+    mov x0, #1
+    mov x1, #0x5402
+    mov x2, x20
+    mov x8, #29
+    svc #0
+    mov x25, x0
+  )");
+  EXPECT_GE(getGeneralRegister<int64_t>(21), 3);
+  EXPECT_EQ(getGeneralRegister<int64_t>(22), -9);  // -EBADF
+  EXPECT_GE(getGeneralRegister<int64_t>(23), 3);
+  EXPECT_EQ(getGeneralRegister<int64_t>(24), -20);  // -ENOTDIR
+  EXPECT_EQ(getGeneralRegister<int64_t>(25), -25);  // -ENOTTY
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart()), ~0ull);
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 8), ~0ull);
+}
+
 // Test that readlinkat works for supported cases
 TEST_P(Syscall, readlinkat) {
   const char path[] = "/proc/self/exe";
@@ -839,8 +906,8 @@ TEST_P(Syscall, newfstatat) {
     svc #0
     mov x21, x0
   )");
-  // Check fstatat returned -1 (file not found)
-  EXPECT_EQ(getGeneralRegister<int64_t>(21), -1);
+  // Check fstatat returned -2 (file not found)
+  EXPECT_EQ(getGeneralRegister<int64_t>(21), -2);
 
   // Check syscall works using dirfd instead of AT_FDCWD
   const char file[] = "input.txt\0";

@@ -387,7 +387,7 @@ class SyscallHandler {
   int64_t ioctl(int64_t fd, uint64_t request, std::vector<char>& out);
 
   /** lseek syscall: reposition read/write file offset. */
-  uint64_t lseek(int64_t fd, uint64_t offset, int64_t whence);
+  int64_t lseek(int64_t fd, uint64_t offset, int64_t whence);
 
   /** munmap syscall: deletes the mappings for the specified address range. */
   int64_t munmap(uint64_t addr, size_t length);
@@ -462,7 +462,7 @@ class SyscallHandler {
  private:
   /** Returns the correct dirFd depending on the pathname and dirFd given to
    * syscall. */
-  uint64_t getDirFd(int64_t dfd, std::string pathname);
+  int64_t getDirFd(int64_t dfd, std::string pathname);
 
   /** If the given filepath points to a special file, the filepath is replaced
    * to point to the SimEng equivalent. */

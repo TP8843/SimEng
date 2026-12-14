@@ -4,8 +4,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "simeng/OS/Errno.hh"
+
 namespace simeng {
 namespace OS {
+
+using namespace linux_errno;
 
 FileDescArray::FileDescArray() {
   // Value for flags were determined using fstat.
@@ -33,26 +37,20 @@ int FileDescArray::allocateFDEntry(int dirfd, const char* filename, int flags,
     std::cerr << "[SimEng:FileDescArray] Maximum number of file descriptors "
                  "allocated."
               << std::endl;
-    std::exit(1);
+    return -LINUX_EMFILE;
   }
 
   for (size_t i = 0; i < fdarr_.max_size(); i++) {
     if (!fdarr_[i].isValid()) {
       int fd = ::openat(dirfd, filename, flags, mode);
       if (fd == -1) {
-        // std::cerr << "[SimEng:FileDescArray] Error opening file at pathname:
-        // "
-        //           << filename << " with errno " << errno << std::endl;
-        // ENOENT == -2 in Linux
-        if (errno == ENOENT) return -2;
-
-        return -1;
+        return -hostToLinuxErrno(errno);
       }
       if (!fdarr_[i].replaceProps(i, fd, flags, std::string(filename))) {
         std::cerr << "[SimEng:FileDescArray] Error occured while replacing "
                      "FileDescEntry."
                   << std::endl;
-        return -1;
+        return -LINUX_EIO;  // Unreachable in practice
       }
       std::cout << "[SimEng:FileDescArray] Opening file at pathname: "
                 << filename << " with vfd " << i << " and fd " << fd
@@ -86,7 +84,7 @@ const FileDescEntry& FileDescArray::getFDEntry(int vfd) const {
 
 int FileDescArray::removeFDEntry(int vfd) {
   if (!validateVfd(vfd)) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
 
   FileDescEntry entry = fdarr_[vfd];
@@ -94,12 +92,12 @@ int FileDescArray::removeFDEntry(int vfd) {
     std::cerr << "[SimEng:FileDescArray] Virtual file descriptor does not "
                  "correspond to a file descriptor. "
               << vfd << std::endl;
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   if (close(entry.getFd()) == -1) {
     std::cerr << "[SimEng:FileDescArray] Error closing file with filename:  "
               << entry.getFilename() << std::endl;
-    return -EBADF;
+    return -LINUX_EBADF;
   }
 
   // Here all properties of the FileDescEntry are reset to default values and
@@ -108,7 +106,7 @@ int FileDescArray::removeFDEntry(int vfd) {
     std::cerr << "[SimEng:FileDescArray] Error occured while replacing "
                  "FileDescEntry"
               << std::endl;
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   // std::cout << "[SimEng:FileDescArray] Closing file with vfd " << vfd
   //           << " and fd " << fd << std::endl;

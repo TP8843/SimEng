@@ -17,10 +17,13 @@
 #include <ctime>
 
 #include "simeng/OS/Constants.hh"
+#include "simeng/OS/Errno.hh"
 #include "simeng/OS/SimOS.hh"
 
 namespace simeng {
 namespace OS {
+
+using namespace linux_errno;
 
 SyscallHandler::SyscallHandler(
     SimOS* OS, std::shared_ptr<simeng::memory::Mem> memory,
@@ -133,9 +136,11 @@ void SyscallHandler::handleSyscall() {
              "[SimEng:SyscallHandler] large ioctl() output not implemented");
       uint8_t outSize = static_cast<uint8_t>(out.size());
       stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
-      stateChange.memoryAddresses.push_back({argp, outSize});
-      stateChange.memoryAddressValues.push_back(
-          RegisterValue(reinterpret_cast<const char*>(out.data()), outSize));
+      if (retval >= 0 && !out.empty()) {
+        stateChange.memoryAddresses.push_back({argp, outSize});
+        stateChange.memoryAddressValues.push_back(
+            RegisterValue(reinterpret_cast<const char*>(out.data()), outSize));
+      }
       break;
     }
     case 32: {  // flock
@@ -151,16 +156,17 @@ void SyscallHandler::handleSyscall() {
           filename, filenamePtr, PATH_MAX_LEN, [=](auto length) {
             // Invoke the kernel
             OS::statfs statFsOut{};
-            uint64_t retval =
+            int64_t retval =
                 statfsLocal(std::string(filename, length), statFsOut);
             ProcessStateChange stateChange = {
                 ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
-            stateChange.memoryAddresses.push_back(
-                {statFsBufPtr, sizeof(statFsOut)});
-            stateChange.memoryAddressValues.push_back(statFsOut);
+            if (retval >= 0) {
+              stateChange.memoryAddresses.push_back(
+                  {statFsBufPtr, sizeof(statFsOut)});
+              stateChange.memoryAddressValues.push_back(statFsOut);
+            }
             concludeSyscall(stateChange);
           });
-      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {-1}};
       break;
     }
     case 46: {  // ftruncate
@@ -264,6 +270,7 @@ void SyscallHandler::handleSyscall() {
 
       return readBufferThen(bufPtr, count, [=]() {
         int64_t totalRead = read(fd, dataBuffer_.data(), count);
+        
         ProcessStateChange stateChange = {
             ChangeType::REPLACEMENT, {currentInfo_.ret}, {totalRead}};
         // Check for failure
@@ -494,24 +501,19 @@ void SyscallHandler::handleSyscall() {
       int64_t flag = currentInfo_.registerArguments[3].get<int64_t>();
 
       char* filename = pathBuffer_.data();
-      // for (int i = 0; i < PATH_MAX_LEN; i++)
-      //   std::cerr << std::hex << unsigned(filename[i]) << std::dec << ",";
-      // std::cerr << "\b" << std::endl;
       return readStringThen(
           filename, filenamePtr, PATH_MAX_LEN, [=](auto length) {
             // Invoke the kernel
             OS::stat statOut{};
-            // for (int i = 0; i < PATH_MAX_LEN; i++)
-            //   std::cerr << std::hex << unsigned(filename[i]) << std::dec <<
-            //   ",";
-            // std::cerr << "\b" << std::endl;
-            uint64_t retval =
+            int64_t retval =
                 newfstatat(dfd, std::string(filename, length), statOut, flag);
             ProcessStateChange stateChange = {
                 ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
-            stateChange.memoryAddresses.push_back(
-                {statbufPtr, sizeof(statOut)});
-            stateChange.memoryAddressValues.push_back(statOut);
+            if (retval >= 0) {
+              stateChange.memoryAddresses.push_back(
+                  {statbufPtr, sizeof(statOut)});
+              stateChange.memoryAddressValues.push_back(statOut);
+            }
             concludeSyscall(stateChange);
           });
       break;
@@ -521,10 +523,12 @@ void SyscallHandler::handleSyscall() {
       uint64_t statbufPtr = currentInfo_.registerArguments[1].get<uint64_t>();
 
       OS::stat statOut{};
-      stateChange = {
-          ChangeType::REPLACEMENT, {currentInfo_.ret}, {fstat(fd, statOut)}};
-      stateChange.memoryAddresses.push_back({statbufPtr, sizeof(statOut)});
-      stateChange.memoryAddressValues.push_back(statOut);
+      int64_t retval = fstat(fd, statOut);
+      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
+      if (retval >= 0) {
+        stateChange.memoryAddresses.push_back({statbufPtr, sizeof(statOut)});
+        stateChange.memoryAddressValues.push_back(statOut);
+      }
       break;
     }
     case 93: {  // exit
@@ -712,7 +716,7 @@ void SyscallHandler::handleSyscall() {
 
       // Only support SIGABORT or no signal
       if (signal != SIGABRT || signal != 0) {
-        retVal = -EINVAL;
+        retVal = -LINUX_EINVAL;
       } else {
         auto proc = OS_->getProcess(tid);
         uint64_t procTgid = proc->getTGID();
@@ -734,7 +738,7 @@ void SyscallHandler::handleSyscall() {
                       << " in Thread Group " << tgid
                       << ". Terminating with signal " << signal << std::endl;
           } else {
-            retVal = -ESRCH;
+            retVal = -LINUX_ESRCH;
           }
         }
       }
@@ -780,13 +784,13 @@ void SyscallHandler::handleSyscall() {
     case 165: {  // getrusage
       int who = currentInfo_.registerArguments[0].get<int>();
       uint64_t usagePtr = currentInfo_.registerArguments[1].get<uint64_t>();
-
       OS::rusage usageOut;
-      stateChange = {ChangeType::REPLACEMENT,
-                     {currentInfo_.ret},
-                     {getrusage(who, usageOut)}};
-      stateChange.memoryAddresses.push_back({usagePtr, sizeof(usageOut)});
-      stateChange.memoryAddressValues.push_back(usageOut);
+      int64_t retval = getrusage(who, usageOut);
+      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
+      if (retval >= 0) {
+        stateChange.memoryAddresses.push_back({usagePtr, sizeof(usageOut)});
+        stateChange.memoryAddressValues.push_back(usageOut);
+      }
       break;
     }
     case 169: {  // gettimeofday
@@ -878,12 +882,11 @@ void SyscallHandler::handleSyscall() {
       break;
     }
     case 210: {  // shutdown
-      // TODO: Functionality omitted - returns -38 (errno 38, function not
-      // implemented) is to mimic the behaviour on isambard and avoid an
-      // unrecognised syscall error
+      // TODO: Functionality omitted - returns -ENOSYS to mimic the behaviour
+      // on isambard and avoid an unrecognised syscall error
       stateChange = {ChangeType::REPLACEMENT,
                      {currentInfo_.ret},
-                     {static_cast<int64_t>(-38)}};
+                     {static_cast<int64_t>(-LINUX_ENOSYS)}};
       break;
     }
     case 214: {  // brk
@@ -967,21 +970,21 @@ void SyscallHandler::handleSyscall() {
       stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retVal}};
       if (pid != 0) {
         // We only support changes to current process
-        stateChange.modifiedRegisterValues[0] = -EPERM;
+        stateChange.modifiedRegisterValues[0] = -LINUX_EPERM;
       } else {
         if (resource != RLIMIT_STACK) {
           std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
                     << "] Un-supported resource used in "
                        "prlimit64 syscall."
                     << std::endl;
-          stateChange.modifiedRegisterValues[0] = -EINVAL;
+          stateChange.modifiedRegisterValues[0] = -LINUX_EINVAL;
         } else {
           if (newLimit) {
             // Update rlimit for Process
             uint64_t physAddr =
                 OS_->handleVAddrTranslation(newLimit, currentInfo_.threadId);
             if (masks::faults::hasFault(physAddr)) {
-              stateChange.modifiedRegisterValues[0] = -EFAULT;
+              stateChange.modifiedRegisterValues[0] = -LINUX_EFAULT;
             } else {
               rlimit newRlim;
               // If the read memory target does not equal the data required,
@@ -1262,7 +1265,7 @@ void SyscallHandler::readLinkAt(std::string path, size_t length) {
   concludeSyscall(stateChange);
 }
 
-uint64_t SyscallHandler::getDirFd(int64_t dfd, std::string pathname) {
+int64_t SyscallHandler::getDirFd(int64_t dfd, std::string pathname) {
   // -100 is AT_FDCWD on Linux; return the host's AT_FDCWD
   if (dfd == -100) return AT_FDCWD;
 
@@ -1272,7 +1275,7 @@ uint64_t SyscallHandler::getDirFd(int64_t dfd, std::string pathname) {
   // Otherwise, paths are resolved against dirfd
   auto entry =
       OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(dfd);
-  if (!entry.isValid()) return -1;
+  if (!entry.isValid()) return -LINUX_EBADF;
   return entry.getFd();
 }
 
@@ -1339,12 +1342,11 @@ uint64_t SyscallHandler::clockGetTime(uint64_t clkId, uint64_t systemTimer,
 int64_t SyscallHandler::ftruncate(uint64_t fd, uint64_t length) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
 
-  int64_t retval = ::ftruncate(hfd, length);
-  return retval;
+  return hostResult(::ftruncate(hfd, length));
 }
 
 int64_t SyscallHandler::faccessat(int64_t dfd, const std::string& filename,
@@ -1358,18 +1360,15 @@ int64_t SyscallHandler::faccessat(int64_t dfd, const std::string& filename,
 
   // Return ENOENT if special file is not supported
   if (new_pathname == "") {
-    // std::cerr << "ENOENT on faccessat file " << filename << std::endl;
-    return -2;
+    return -LINUX_ENOENT;
   }
 
   // Get correct dirfd
   int64_t dirfd = SyscallHandler::getDirFd(dfd, filename);
-  if (dirfd == -1) return -EBADF;
+  if (dirfd == -LINUX_EBADF) return dirfd;
 
   // Pass call through to host
-  int64_t retval = ::faccessat(dirfd, new_pathname.c_str(), mode, flag);
-
-  return retval;
+  return hostResult(::faccessat(dirfd, new_pathname.c_str(), mode, flag));
 }
 
 int64_t SyscallHandler::close(int64_t fd) {
@@ -1395,15 +1394,12 @@ int64_t SyscallHandler::newfstatat(int64_t dfd, const std::string& filename,
 
   // Return ENOENT if special file is not supported
   if (new_pathname == "") {
-    // std::cerr << "ENOENT on newfstatat file " << filename << std::endl;
-    return -2;
+    return -LINUX_ENOENT;
   }
 
   // Get correct dirfd
   int64_t dirfd = SyscallHandler::getDirFd(dfd, filename);
-  if (dirfd == -1) return -EBADF;
-  // std::cerr << "newfstatat flags 0x" << std::hex << flag << std::dec
-  //           << std::endl;
+  if (dirfd == -LINUX_EBADF) return dirfd;
 
 #ifdef __MACH__
   // Convert Linux flags to suitable MACOS equivalent
@@ -1422,7 +1418,9 @@ int64_t SyscallHandler::newfstatat(int64_t dfd, const std::string& filename,
 
   // Pass call through to host
   struct ::stat statbuf;
-  int64_t retval = ::fstatat(dirfd, new_pathname.c_str(), &statbuf, flag);
+  int64_t retval =
+      hostResult(::fstatat(dirfd, new_pathname.c_str(), &statbuf, flag));
+  if (retval < 0) return retval;
 
   // Copy results to output struct
   out.dev = statbuf.st_dev;
@@ -1460,13 +1458,14 @@ int64_t SyscallHandler::newfstatat(int64_t dfd, const std::string& filename,
 int64_t SyscallHandler::fstat(int64_t fd, stat& out) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
 
   // Pass call through to host
   struct ::stat statbuf;
-  int64_t retval = ::fstat(hfd, &statbuf);
+  int64_t retval = hostResult(::fstat(hfd, &statbuf));
+  if (retval < 0) return retval;
 
   // Copy results to output struct
   out.dev = statbuf.st_dev;
@@ -1496,19 +1495,18 @@ int64_t SyscallHandler::getrusage(int64_t who, rusage& out) {
   // MacOS doesn't support the final enum RUSAGE_THREAD
 #ifdef __MACH__
   if (!(who == 0 || who == -1)) {
-    assert(false && "[SimEng:SyscallHandler] Un-recognised RUSAGE descriptor.");
-    return -1;
+    return -LINUX_EINVAL;
   }
 #else
   if (!(who == 0 || who == -1 || who == 1)) {
-    assert(false && "[SimEng:SyscallHandler] Un-recognised RUSAGE descriptor.");
-    return -1;
+    return -LINUX_EINVAL;
   }
 #endif
 
   // Pass call through host
   struct ::rusage usage;
-  int64_t retval = ::getrusage(who, &usage);
+  int64_t retval = hostResult(::getrusage(who, &usage));
+  if (retval < 0) return retval;
 
   // Copy results to output struct
   out.ru_utime = usage.ru_utime;
@@ -1568,45 +1566,49 @@ int64_t SyscallHandler::ioctl(int64_t fd, uint64_t request,
                               std::vector<char>& out) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
 
   switch (request) {
     case 0x5401: {  // TCGETS
-      struct ::termios hostResult;
+      struct ::termios hostTermios;
       int64_t retval;
 #ifdef __APPLE__
-      retval = ::ioctl(hfd, TIOCGETA, &hostResult);
+      retval = hostResult(::ioctl(hfd, TIOCGETA, &hostTermios));
 #else
-      retval = ::ioctl(hfd, TCGETS, &hostResult);
+      retval = hostResult(::ioctl(hfd, TCGETS, &hostTermios));
 #endif
+      if (retval < 0) return retval;
+
       out.resize(sizeof(ktermios));
       ktermios& result = *reinterpret_cast<ktermios*>(out.data());
-      result.c_iflag = hostResult.c_iflag;
-      result.c_oflag = hostResult.c_oflag;
-      result.c_cflag = hostResult.c_cflag;
-      result.c_lflag = hostResult.c_lflag;
+      result.c_iflag = hostTermios.c_iflag;
+      result.c_oflag = hostTermios.c_oflag;
+      result.c_cflag = hostTermios.c_cflag;
+      result.c_lflag = hostTermios.c_lflag;
       // TODO: populate c_line and c_cc
       return retval;
     }
-    case 0x5413:  // TIOCGWINSZ
+    case 0x5413: {  // TIOCGWINSZ
       out.resize(sizeof(struct winsize));
-      ::ioctl(hfd, TIOCGWINSZ, out.data());
-      return 0;
+      int64_t retval = hostResult(::ioctl(hfd, TIOCGWINSZ, out.data()));
+      return retval;
+    }
     default:
-      assert(false && "[SimEng:SyscallHandler] unimplemented ioctl request");
-      return -1;
+      std::cerr << "[SimEng:SyscallHandler] Unsupported ioctl request 0x"
+                << std::hex << request << std::dec << std::endl;
+      return -LINUX_ENOTTY;
   }
 }
 
-uint64_t SyscallHandler::lseek(int64_t fd, uint64_t offset, int64_t whence) {
+int64_t SyscallHandler::lseek(int64_t fd, uint64_t offset, int64_t whence) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
-  return ::lseek(hfd, offset, whence);
+  return hostResult(::lseek(hfd, offset, whence));
 }
 
 int64_t SyscallHandler::munmap(uint64_t addr, size_t length) {
@@ -1630,7 +1632,7 @@ int64_t SyscallHandler::clone(uint64_t flags, uint64_t stackPtr,
               << std::endl;
     std::cout << "\tCLONE_VM | CLONE_FS | CLONE_FILES | CLONE_THREAD"
               << std::endl;
-    return -1;
+    return -LINUX_EINVAL;
   }
   // Must specify a child stack - won't support copy-on-write with parent
   if (stackPtr == 0) {
@@ -1638,7 +1640,7 @@ int64_t SyscallHandler::clone(uint64_t flags, uint64_t stackPtr,
               << "] Must provide a child stack address "
                  "to clone syscall."
               << std::endl;
-    return -1;
+    return -LINUX_EINVAL;
   }
 
   OS_->cloneProcess(flags, stackPtr, parentTidPtr, tls, childTidPtr,
@@ -1681,7 +1683,7 @@ int64_t SyscallHandler::mmap(uint64_t addr, size_t length, int prot, int flags,
     std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
               << "] No memory available for mmap request" << std::endl;
     // Return ENOMEM
-    return -ENOMEM;
+    return -LINUX_ENOMEM;
   }
 
   return ret;
@@ -1697,8 +1699,7 @@ int64_t SyscallHandler::openat(int64_t dfd, const std::string& filename,
 
   // Return ENOENT if special file is not supported
   if (new_pathname == "") {
-    // std::cerr << "ENOENT on openat file " << filename << std::endl;
-    return -2;
+    return -LINUX_ENOENT;
   }
 
   // Need to re-create flag input to correct values for host OS
@@ -1749,13 +1750,7 @@ int64_t SyscallHandler::openat(int64_t dfd, const std::string& filename,
 
   // Get correct dirfd
   int64_t dirfd = SyscallHandler::getDirFd(dfd, new_pathname);
-  if (dirfd == -1) {
-    // std::cerr
-    //     << "[SimEng:SyscallHandler] Error getting dirfd for file at pathname:
-    //     "
-    //     << new_pathname << " with errno " << -EBADF << std::endl;
-    return -EBADF;
-  }
+  if (dirfd == -LINUX_EBADF) return dirfd;
 
   auto proc = OS_->getProcess(currentInfo_.threadId);
   return proc->fdArray_->allocateFDEntry(dirfd, new_pathname.c_str(), newFlags,
@@ -1773,13 +1768,13 @@ int64_t SyscallHandler::readlinkat(int64_t dirfd, const std::string& pathname,
   }
 
   // TODO: resolve symbolic link for other paths
-  return -1;
+  return -LINUX_EINVAL;
 }
 
 int64_t SyscallHandler::getdents64(int64_t fd, void* buf, uint64_t count) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
 
@@ -1787,7 +1782,7 @@ int64_t SyscallHandler::getdents64(int64_t fd, void* buf, uint64_t count) {
   // getdents64 syscall
   DIR* dir_stream = ::fdopendir(hfd);
   // Check for error
-  if (dir_stream == NULL) return -1;
+  if (dir_stream == NULL) return -hostToLinuxErrno(errno);
 
   // Keep a running count of the bytes read
   uint64_t bytesRead = 0;
@@ -1835,29 +1830,30 @@ int64_t SyscallHandler::getdents64(int64_t fd, void* buf, uint64_t count) {
 int64_t SyscallHandler::read(int64_t fd, void* buf, uint64_t count) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
-  return ::read(hfd, buf, count);
+  return hostResult(::read(hfd, buf, count));
 }
 
 int64_t SyscallHandler::readv(int64_t fd, const void* iovdata, int iovcnt) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
-  return ::readv(hfd, reinterpret_cast<const struct iovec*>(iovdata), iovcnt);
+  return hostResult(
+      ::readv(hfd, reinterpret_cast<const struct iovec*>(iovdata), iovcnt));
 }
 
 int64_t SyscallHandler::pread64(int64_t fd, void* buf, size_t count,
                                 off_t offset) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
-  return ::pread(hfd, buf, count, offset);
+  return hostResult(::pread(hfd, buf, count, offset));
 }
 
 int64_t SyscallHandler::schedGetAffinity(pid_t pid, size_t cpusetsize,
@@ -1885,13 +1881,13 @@ int64_t SyscallHandler::schedSetAffinity(pid_t pid, size_t cpusetsize,
   //           << ", mask=" << mask << std::endl;
   // Currently, the bit mask can only be 1 so capture any error which would
   // occur but otherwise omit functionality
-  if (mask == 0) return -14;  // EFAULT
+  if (mask == 0) return -LINUX_EFAULT;
   uint64_t translatedAddr =
       OS_->handleVAddrTranslation(mask, currentInfo_.threadId);
   uint64_t faultCode = simeng::OS::masks::faults::getFaultCode(translatedAddr);
   if (faultCode == simeng::OS::masks::faults::pagetable::DATA_ABORT ||
       faultCode == simeng::OS::masks::faults::pagetable::IGNORED) {
-    return -14;  // EFAULT
+    return -LINUX_EFAULT;
   }
 
   // if (memRead_.target.vaddr != mask) {
@@ -1912,8 +1908,8 @@ int64_t SyscallHandler::schedSetAffinity(pid_t pid, size_t cpusetsize,
   // }
   // std::cerr << std::endl;
 
-  if (pid != 0) return -3;          // ESRCH
-  if (cpusetsize == 0) return -22;  // EINVAL
+  if (pid != 0) return -LINUX_ESRCH;
+  if (cpusetsize == 0) return -LINUX_EINVAL;
   return 0;
 }
 
@@ -1925,19 +1921,20 @@ int64_t SyscallHandler::setTidAddress(uint64_t tidptr) {
 int64_t SyscallHandler::write(int64_t fd, const void* buf, uint64_t count) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
-  return ::write(hfd, buf, count);
+  return hostResult(::write(hfd, buf, count));
 }
 
 int64_t SyscallHandler::writev(int64_t fd, const void* iovdata, int iovcnt) {
   auto entry = OS_->getProcess(currentInfo_.threadId)->fdArray_->getFDEntry(fd);
   if (!entry.isValid()) {
-    return -EBADF;
+    return -LINUX_EBADF;
   }
   int64_t hfd = entry.getFd();
-  return ::writev(hfd, reinterpret_cast<const struct iovec*>(iovdata), iovcnt);
+  return hostResult(
+      ::writev(hfd, reinterpret_cast<const struct iovec*>(iovdata), iovcnt));
 }
 
 int64_t SyscallHandler::statfsLocal(const std::string& filename,
@@ -1951,13 +1948,13 @@ int64_t SyscallHandler::statfsLocal(const std::string& filename,
 
   // Return ENOENT if special file is not supported
   if (new_pathname == "") {
-    // std::cerr << "ENOENT on statfsLocal file " << filename << std::endl;
-    return -2;
+    return -LINUX_ENOENT;
   }
 
   // Pass call through to host
   struct ::statfs statBuf;
-  int64_t retval = ::statfs(new_pathname.c_str(), &statBuf);
+  int64_t retval = hostResult(::statfs(new_pathname.c_str(), &statBuf));
+  if (retval < 0) return retval;
 
   out.f_type = static_cast<uint64_t>(0x0000000001021994);
   out.f_bsize = static_cast<uint64_t>(statBuf.f_bsize);
