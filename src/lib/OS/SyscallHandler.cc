@@ -90,38 +90,17 @@ void SyscallHandler::handleSyscall() {
     case 17: {  // getcwd
       uint64_t bufPtr = currentInfo_.registerArguments[0].get<int64_t>();
       size_t size = currentInfo_.registerArguments[1].get<int64_t>();
-      return readBufferThen(bufPtr, size, [=]() {
-        char* path = getcwd(dataBuffer_.data(), size);
-        ProcessStateChange stateChange = {
-            ChangeType::REPLACEMENT, {currentInfo_.ret}, {bufPtr}};
-        // Check for failure
-        if (path == NULL) {
-          return concludeSyscall(stateChange);
-        }
-
-        // Add null terminator to path string (+1)
-        int64_t bytesRemaining = std::string(path).length() + 1;
-
-        // Get pointer and size of the buffer
-        uint64_t iDst = bufPtr;
-        uint64_t iLength = bytesRemaining;
-        if (iLength > static_cast<uint64_t>(bytesRemaining)) {
-          iLength = bytesRemaining;
-        }
-        bytesRemaining -= iLength;
-
-        // Write data for this buffer in 128-byte chunks
-        auto iSrc = dataBuffer_.data();
-        while (iLength > 0) {
-          uint8_t len = iLength > 128 ? 128 : static_cast<uint8_t>(iLength);
-          stateChange.memoryAddresses.push_back({iDst, len});
-          stateChange.memoryAddressValues.push_back({iSrc, len});
-          iDst += len;
-          iSrc += len;
-          iLength -= len;
-        }
-        concludeSyscall(stateChange);
-      });
+      std::string path;
+      int64_t retval = getcwd(path, size);
+      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
+      // On success, write the path and its null terminator in 128-byte chunks
+      const char* src = path.c_str();
+      for (int64_t offset = 0; offset < retval; offset += 128) {
+        uint8_t len =
+            static_cast<uint8_t>(std::min<int64_t>(128, retval - offset));
+        stateChange.memoryAddresses.push_back({bufPtr + offset, len});
+        stateChange.memoryAddressValues.push_back({src + offset, len});
+      }
       break;
     }
     case 29: {  // ioctl
@@ -641,7 +620,7 @@ void SyscallHandler::handleSyscall() {
       uint64_t mask = currentInfo_.registerArguments[2].get<uint64_t>();
 
       int64_t retval = schedSetAffinity(pid, cpusetsize, mask);
-      if (retval == -1) return;
+      if (retval == AWAITING_MEMORY) return;
       stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
       break;
     }
@@ -649,35 +628,16 @@ void SyscallHandler::handleSyscall() {
       pid_t pid = currentInfo_.registerArguments[0].get<pid_t>();
       size_t cpusetsize = currentInfo_.registerArguments[1].get<size_t>();
       uint64_t mask = currentInfo_.registerArguments[2].get<uint64_t>();
-      int64_t bitmask = schedGetAffinity(pid, cpusetsize, mask);
-      // If returned bitmask is 0, assume an error
-      if (bitmask > 0) {
-        // The size of the internal representation of the affinity mask in
-        // bytes. Although we only require a single byte to represent our bit
-        // mask, the size is up-aligned to a 8 byte boundary to be consistent
-        // with hardware behaviour
-        size_t interalCpuSetBitMaskSize = 8;
-        stateChange = {ChangeType::REPLACEMENT,
-                       {currentInfo_.ret},
-                       {static_cast<uint64_t>(interalCpuSetBitMaskSize)}};
+      std::vector<uint8_t> cpuMask;
 
-        // std::cerr << "schedGetAffinity with bitmask: " << bitmask
-        //           << ", cpusetsize: " << cpusetsize
-        //           << ", interalCpuSetBitMaskSize: " <<
-        //           interalCpuSetBitMaskSize
-        //           << std::endl;
-        // Write affinity mask to memory in byte chunks.
-        for (uint16_t i = 0; i < interalCpuSetBitMaskSize; i += 1) {
-          // Get next byte
-          uint64_t maskSubset = (bitmask >> (i * 8)) & 255;
-          if (i > 7) maskSubset = 0;
-          // std::cerr << "\t" << maskSubset << std::endl;
-          stateChange.memoryAddresses.push_back({mask + i, 1});
-          stateChange.memoryAddressValues.push_back(
-              static_cast<uint8_t>(maskSubset));
-        }
-      } else {
-        stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {-1ll}};
+      int64_t retval = schedGetAffinity(pid, cpusetsize, mask, cpuMask);
+      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retval}};
+
+      if (retval > 0) {
+        uint16_t size = static_cast<uint16_t>(cpuMask.size());
+        stateChange.memoryAddresses.push_back({mask, size});
+        stateChange.memoryAddressValues.push_back(
+            RegisterValue(reinterpret_cast<const char*>(cpuMask.data()), size));
       }
       break;
     }
@@ -1485,8 +1445,13 @@ int64_t SyscallHandler::fstat(int64_t fd, stat& out) {
   return retval;
 }
 
-char* SyscallHandler::getcwd(void* buf, size_t size) {
-  return ::getcwd((char*)buf, size);
+int64_t SyscallHandler::getcwd(std::string& out, uint64_t size) {
+  char buf[PATH_MAX_LEN];
+  if (::getcwd(buf, sizeof(buf)) == nullptr) return -hostToLinuxErrno(errno);
+  out = buf;
+  // As Linux: the path and its null terminator must fit in the buffer
+  if (out.size() + 1 > size) return -LINUX_ERANGE;
+  return out.size() + 1;
 }
 
 // TODO: Current implementation will get whole SimEng resource usage stats,
@@ -1857,59 +1822,81 @@ int64_t SyscallHandler::pread64(int64_t fd, void* buf, size_t count,
 }
 
 int64_t SyscallHandler::schedGetAffinity(pid_t pid, size_t cpusetsize,
-                                         uint64_t mask) {
-  // std::cerr << "schedGetAffinity: pid=" << pid << ", cpusetsize=" <<
-  // cpusetsize
-  //           << ", mask=" << mask << std::endl;
-  if (mask != 0 &&
-      (pid == 0 || static_cast<uint64_t>(pid) ==
-                       OS_->getProcess(currentInfo_.threadId)->getTGID())) {
-    // Return mask based on core count
-    int64_t mask = 0;
-    for (uint64_t i = 0; i < coreCount_; i++) {
-      mask |= (1ull << i);
-    }
-    return mask;
+                                         uint64_t mask,
+                                         std::vector<uint8_t>& out) {
+  // As Linux: the buffer must hold every CPU and be a whole number of
+  // 64-bit words
+  if (cpusetsize * 8 < coreCount_ || cpusetsize % 8 != 0) return -LINUX_EINVAL;
+
+  // Only the calling process/thread is supported
+  auto process = OS_->getProcess(currentInfo_.threadId);
+  if (pid != 0 && static_cast<uint64_t>(pid) != process->getTGID() &&
+      static_cast<uint64_t>(pid) != process->getTID()) {
+    return -LINUX_ESRCH;
   }
-  return -1;
+
+  if (mask == 0) return -LINUX_EFAULT;
+
+  uint64_t faultCode = masks::faults::getFaultCode(
+      OS_->handleVAddrTranslation(mask, currentInfo_.threadId));
+  if (faultCode == masks::faults::pagetable::DATA_ABORT ||
+      faultCode == masks::faults::pagetable::IGNORED) {
+    return -LINUX_EFAULT;
+  }
+
+  // The kernel's mask is a whole number of 64-bit words; every simulated
+  // core is allowed
+  out.assign(((coreCount_ + 63) / 64) * 8, 0);
+  for (uint64_t core = 0; core < coreCount_; core++) {
+    out[core / 8] |= static_cast<uint8_t>(1u << (core % 8));
+  }
+  return out.size();
 }
 
 int64_t SyscallHandler::schedSetAffinity(pid_t pid, size_t cpusetsize,
                                          uint64_t mask) {
-  // std::cerr << "schedSetAffinity: pid=" << pid << ", cpusetsize=" <<
-  // cpusetsize
-  //           << ", mask=" << mask << std::endl;
-  // Currently, the bit mask can only be 1 so capture any error which would
-  // occur but otherwise omit functionality
-  if (mask == 0) return -LINUX_EFAULT;
-  uint64_t translatedAddr =
-      OS_->handleVAddrTranslation(mask, currentInfo_.threadId);
-  uint64_t faultCode = simeng::OS::masks::faults::getFaultCode(translatedAddr);
-  if (faultCode == simeng::OS::masks::faults::pagetable::DATA_ABORT ||
-      faultCode == simeng::OS::masks::faults::pagetable::IGNORED) {
-    return -LINUX_EFAULT;
+  // As Linux: read min(cpusetsize, kernel mask size) bytes of the mask; the
+  // rest is zero
+  const uint64_t maskBytes = ((coreCount_ + 63) / 64) * 8;
+  const uint64_t readBytes = std::min<uint64_t>(cpusetsize, maskBytes);
+  std::vector<uint8_t> cpuMask(maskBytes, 0);
+
+  if (readBytes > 0) {
+    if (mask == 0) return -LINUX_EFAULT;
+    uint64_t physAddr =
+        OS_->handleVAddrTranslation(mask, currentInfo_.threadId);
+    uint64_t faultCode = masks::faults::getFaultCode(physAddr);
+    if (faultCode == simeng::OS::masks::faults::pagetable::DATA_ABORT ||
+        faultCode == simeng::OS::masks::faults::pagetable::IGNORED) {
+      return -LINUX_EFAULT;
+    }
+    if (memRead_.target.vaddr != mask) {
+      std::unique_ptr<simeng::memory::MemPacket> request =
+          simeng::memory::MemPacket::createReadRequest(
+              mask, readBytes, currentInfo_.threadId, 0, 0);
+      request->paddr_ = physAddr;
+      reqMemAccess_ = true;
+      // Re-run this syscall from tick() once the data has arrived
+      currentInfo_.started = false;
+      memPort_->send(std::move(request));
+      if (reqMemAccess_) return AWAITING_MEMORY;
+    }
+    std::memcpy(cpuMask.data(), memRead_.data.getAsVector<char>(), readBytes);
   }
 
-  // if (memRead_.target.vaddr != mask) {
-  //   std::unique_ptr<simeng::memory::MemPacket> request =
-  //       simeng::memory::MemPacket::createReadRequest(
-  //           mask, cpusetsize, currentInfo_.threadId, 0, 0);
-  //   request->paddr_ = translatedAddr;
-  //   reqMemAccess_ = true;
-  //   memPort_->send(std::move(request));
-  //   currentInfo_.started = false;
-  //   if (reqMemAccess_) return -1;
-  // }
+  // Only the calling process/thread is supported
+  auto process = OS_->getProcess(currentInfo_.threadId);
+  if (pid != 0 && static_cast<uint64_t>(pid) != process->getTGID() &&
+      static_cast<uint64_t>(pid) != process->getTID()) {
+    return -LINUX_ESRCH;
+  }
 
-  // const uint8_t* data = memRead_.data.getAsVector<uint8_t>();
+  // At least one simulated core must be allowed
+  bool anyCore = false;
+  for (uint64_t core = 0; core < coreCount_; core++)
+    if ((cpuMask[core / 8] >> (core % 8)) & 1) anyCore = true;
+  if (!anyCore) return -LINUX_EINVAL;
 
-  // for (int i = 0; i < memRead_.data.size(); i++) {
-  //   std::cerr << unsigned(data[i]);
-  // }
-  // std::cerr << std::endl;
-
-  if (pid != 0) return -LINUX_ESRCH;
-  if (cpusetsize == 0) return -LINUX_EINVAL;
   return 0;
 }
 

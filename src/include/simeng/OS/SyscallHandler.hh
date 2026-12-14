@@ -353,8 +353,10 @@ class SyscallHandler {
   /** fstat syscall: get file status. */
   int64_t fstat(int64_t fd, stat& out);
 
-  /** getcwd syscall: get current working directory. */
-  char* getcwd(void* buf, size_t size);
+  /** getcwd syscall: get current working directory. On success, `out` holds
+   * the path and the path length including the null terminator is returned;
+   * -ERANGE if that doesn't fit in `size` bytes. */
+  int64_t getcwd(std::string& out, uint64_t size);
 
   /** getrusage syscall: get recource usage measures for Who*/
   int64_t getrusage(int64_t who, rusage& out);
@@ -408,8 +410,15 @@ class SyscallHandler {
   int64_t readlinkat(int64_t dirfd, const std::string& pathname, char* buf,
                      size_t bufsize) const;
 
-  /** get a process's CPU affinity mask. */
-  int64_t schedGetAffinity(pid_t pid, size_t cpusetsize, uint64_t mask);
+  /** sched_getaffinity syscall: fills `out` with the affinity mask (every
+   * simulated core) and returns its size in bytes, or -errno. */
+  int64_t schedGetAffinity(pid_t pid, size_t cpusetsize, uint64_t mask,
+                           std::vector<uint8_t>& out);
+
+  /** Returned by a syscall helper that has sent a memory read and must be
+   * re-run once the data arrives. Not a valid syscall result (it would be
+   * -EPERM, which these helpers never return). */
+  static constexpr int64_t AWAITING_MEMORY = -1;
 
   /** set a process's CPU affinity mask. */
   int64_t schedSetAffinity(pid_t pid, size_t cpusetsize, uint64_t mask);

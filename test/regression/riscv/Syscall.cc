@@ -19,7 +19,6 @@ static const size_t LINUX_PATH_MAX = 4096;
 
 TEST_P(Syscall, getcwd) {
   initialHeapData_.assign(LINUX_PATH_MAX, 'X');
-
   RUN_RISCV(R"(
     # Get heap address
     li a0, 0
@@ -39,11 +38,34 @@ TEST_P(Syscall, getcwd) {
   std::vector<char> getcwd =
       getMemoryData(process_->getHeapStart(), path.size() + 1);
 
+  // Should return the length of the path + 1 (null terminator)
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), path.size() + 1);
+
   size_t i = 0;
   for (; i < path.size(); i++) {
     EXPECT_EQ(getcwd[i], path[i]) << "at index " << i << std::endl;
   }
   EXPECT_EQ(getcwd[i], '\0') << "at index " << i << std::endl;
+
+  RUN_RISCV(R"(
+    # Get heap address
+    li a0, 0
+    li a7, 214
+    ecall
+
+    # getcwd(buf=heap, size=1)
+    mv a0, a0
+    li a1, 1
+    li a7, 17
+    ecall
+  )");
+
+  getcwd = getMemoryData(process_->getHeapStart(), LINUX_PATH_MAX);
+  EXPECT_EQ(getGeneralRegister<int64_t>(10), -34);  // -ERANGE
+
+  for (i = 0; i < LINUX_PATH_MAX; i++) {
+    EXPECT_EQ(getcwd[i], 'X') << "at index " << i << std::endl;
+  }
 }
 
 TEST_P(Syscall, ioctl) {
@@ -1282,75 +1304,142 @@ TEST_P(Syscall, clock_gettime) {
 // TODO: tests only test errored instances of using sched_setaffinity due to
 // omitted functionality. Redo test once functionality is implemented
 TEST_P(Syscall, sched_setaffinity) {
+  // Heap: [0, 8) mask with core 0 set, [8, 16) empty mask
+  initialHeapData_.assign(16, 0);
+  initialHeapData_[0] = 1;
   RUN_RISCV(R"(
-    # sched_setaffinity(pid=0, cpusetsize=1, mask=0)
+    # Get heap address
     li a0, 0
-    li a1, 1
-    li a2, 0
-    li a7, 122
+    li a7, 214
     ecall
     mv t0, a0
 
-    # sched_setaffinity(pid=1, cpusetsize=1, mask=1)
-    li a0, 1
-    li a1, 1
-    li a2, 1
+    # sched_setaffinity(pid=0, cpusetsize=8, mask=heap) = 0
+    li a0, 0
+    li a1, 8
+    mv a2, t0
     li a7, 122
     ecall
     mv t1, a0
 
-    # sched_setaffinity(pid=0, cpusetsize=0, mask=1)
-    li a0, 0
-    li a1, 0
-    li a2, 1
+    # sched_setaffinity(pid=1 (own TGID), cpusetsize=1, mask=heap) = 0:
+    # any length is accepted
+    li a0, 1
+    li a1, 1
+    mv a2, t0
     li a7, 122
     ecall
     mv t2, a0
 
-    # sched_setaffinity(pid=0, cpusetsize=1, mask=1)
+    # sched_setaffinity(pid=0, cpusetsize=8, mask=NULL) = -EFAULT
     li a0, 0
-    li a1, 1
-    li a2, 1
+    li a1, 8
+    li a2, 0
     li a7, 122
     ecall
     mv t3, a0
-    )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(5), -EFAULT);
-  EXPECT_EQ(getGeneralRegister<int64_t>(6), -ESRCH);
-  EXPECT_EQ(getGeneralRegister<int64_t>(7), -EINVAL);
-  EXPECT_EQ(getGeneralRegister<int64_t>(28), 0);
-}
 
-// TODO: Add more detailed tests for sched_getaffinity
-TEST_P(Syscall, sched_getaffinity) {
-  RUN_RISCV(R"(
-    # schedGetAffinity(pid=0, cpusetsize=0, mask=0)
+    # sched_setaffinity(pid=1234, cpusetsize=8, mask=heap) = -ESRCH
+    li a0, 1234
+    li a1, 8
+    mv a2, t0
+    li a7, 122
+    ecall
+    mv t4, a0
+
+    # sched_setaffinity(pid=0, cpusetsize=8, mask=heap+8) = -EINVAL:
+    # no simulated core in the mask
+    li a0, 0
+    li a1, 8
+    addi a2, t0, 8
+    li a7, 122
+    ecall
+    mv t5, a0
+
+    # sched_setaffinity(pid=0, cpusetsize=0, mask=heap) = -EINVAL:
+    # nothing is read, so the mask is empty
     li a0, 0
     li a1, 0
-    li a2, 0
-    li a7, 123
+    mv a2, t0
+    li a7, 122
+    ecall
+    mv t6, a0
+    )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(6), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(7), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(28), -14);  // -EFAULT
+  EXPECT_EQ(getGeneralRegister<int64_t>(29), -3);   // -ESRCH
+  EXPECT_EQ(getGeneralRegister<int64_t>(30), -22);  // -EINVAL
+  EXPECT_EQ(getGeneralRegister<int64_t>(31), -22);  // -EINVAL
+}
+
+TEST_P(Syscall, sched_getaffinity) {
+  // Heap: [0, 16) mask buffer, filled with 0xFF
+  initialHeapData_.assign(16, -1);
+  RUN_RISCV(R"(
+    # Get heap address
+    li a0, 0
+    li a7, 214
     ecall
     mv t0, a0
 
-    # sched_getaffinity(pid=1, cpusetsize=0, mask=1)
-    li a0, 1
-    li a1, 0
-    li a2, 1
+    # schedGetAffinity(pid=0, cpusetsize=8, mask=heap) = 8
+    li a0, 0
+    li a1, 8
+    mv a2, t0
     li a7, 123
     ecall
     mv t1, a0
 
-    # sched_getaffinity(pid=0, cpusetsize=0, mask=1)
-    li a0, 0
-    li a1, 0
-    li a2, 1
+    # sched_getaffinity(pid=1 (own TGID), cpusetsize=16, mask=heap) = 8
+    li a0, 1
+    li a1, 16
+    mv a2, t0
     li a7, 123
     ecall
     mv t2, a0
+
+    # sched_getaffinity(pid=0, cpusetsize=0, mask=heap) = -EINVAL
+    li a0, 0
+    li a1, 0
+    mv a2, t0
+    li a7, 123
+    ecall
+    mv t3, a0
+
+    # sched_getaffinity(pid=0, cpusetsize=4, mask=heap) = -EINVAL
+    li a0, 0
+    li a1, 4
+    mv a2, t0
+    li a7, 123
+    ecall
+    mv t4, a0
+
+    # sched_getaffinity(pid=0, cpusetsize=8, mask=NULL) = -EFAULT
+    li a0, 0
+    li a1, 8
+    li a2, 0
+    li a7, 123
+    ecall
+    mv t5, a0
+
+    # sched_getaffinity(pid=1234, cpusetsize=8, mask=heap) = -ESRCH
+    li a0, 1234
+    li a1, 8
+    mv a2, t0
+    li a7, 123
+    ecall
+    mv t6, a0
     )");
-  EXPECT_EQ(getGeneralRegister<int64_t>(5), -1);
   EXPECT_EQ(getGeneralRegister<int64_t>(6), 8);
   EXPECT_EQ(getGeneralRegister<int64_t>(7), 8);
+  EXPECT_EQ(getGeneralRegister<int64_t>(28), -22);  // -EINVAL
+  EXPECT_EQ(getGeneralRegister<int64_t>(29), -22);  // -EINVAL
+  EXPECT_EQ(getGeneralRegister<int64_t>(30), -14);  // -EFAULT
+  EXPECT_EQ(getGeneralRegister<int64_t>(31), -3);   // -ESRCH
+  // One core: only bit 0 set; the bytes past the 8-byte mask are untouched
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart()), 1ull);
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 8), ~0ull);
 }
 
 // TODO: write tgkill test
