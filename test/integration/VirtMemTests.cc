@@ -8,17 +8,24 @@
 #include "simeng/version.hh"
 
 using namespace simeng::OS;
+using namespace syscalls::mmap::flags;
 
 namespace {
 class VirtMemTest : public ::testing::Test {
  protected:
+  const uint64_t heapSize_ = 100000;
+
   const std::string partialConfig =
-    "{Core: {ISA: AArch64, Simulation-Mode: emulation, Clock-Frequency-GHz: 2.5}, "
-    "Process-Image: {Heap-Size: 100000, Stack-Size: 100000}, "
-    "Memory-Hierarchy: {DRAM: {Interface-Type: Flat, Size: 4194304}}, "
-    "CPU-Info: {Generate-Special-Dir: False}}";
-   
+      "{Core: {ISA: AArch64, Simulation-Mode: emulation, Clock-Frequency-GHz: "
+      "2.5}, "
+      "Process-Image: {Heap-Size: " +
+      std::to_string(heapSize_) +
+      ", Stack-Size: 100000}, "
+      "Memory-Hierarchy: {DRAM: {Interface-Type: Flat, Size: 4194304}}, "
+      "CPU-Info: {Generate-Special-Dir: False}}";
+
   void SetUp() override {
+    simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
     simeng::config::SimInfo::addToConfig(partialConfig);
 
     memory_ = std::make_shared<simeng::memory::SimpleMem>(
@@ -29,6 +36,13 @@ class VirtMemTest : public ::testing::Test {
       [](const SyscallResult) {}, []() {});
     process_ = os_->getProcess(1);
     baseVmaSize_ = process_->getMemRegion()->getVMASize();
+  }
+
+  std::vector<std::pair<uint64_t, uint64_t>> vmaRanges() {
+    std::vector<std::pair<uint64_t, uint64_t>> ranges;
+    auto& vmas = process_->getMemRegion()->getVmaList();
+    for (auto& vma : vmas) ranges.push_back({vma.vmStart_, vma.vmEnd_});
+    return ranges;
   }
 
   std::shared_ptr<simeng::memory::Mem> memory_;
@@ -305,6 +319,192 @@ TEST_F(VirtMemTest, MultiplePageFaultMmapSyscallWithFileAndOffset) {
   text = "";
   for (size_t x = 0; x < PAGE_SIZE; x++) text += "2";
   ASSERT_EQ(text, std::string(data.data()));
+}
+
+TEST_F(VirtMemTest, InitialLayout) {
+  auto memRegion = process_->getMemRegion();
+  const uint64_t brk = upAlign(sizeof(hex_), PAGE_SIZE);
+  const uint64_t heapEnd = brk + upAlign(heapSize_, PAGE_SIZE);
+  const uint64_t stackTop = 1ull << 48;
+  const uint64_t stackSize = 8ull * 1024 * 1024;  // 100000 < 8 MiB minimum
+
+  ASSERT_EQ(memRegion->getVMASize(), 3);
+  std::vector<std::pair<uint64_t, uint64_t>> ranges = vmaRanges();
+
+  EXPECT_EQ(ranges, (std::vector<std::pair<uint64_t, uint64_t>>{
+                        {0, brk},
+                        {brk, heapEnd},
+                        {stackTop - stackSize, stackTop},
+                    }));
+
+  EXPECT_EQ(process_->getHeapStart(), brk);
+  EXPECT_EQ(memRegion->getBrk(), brk);
+  EXPECT_GT(process_->getStackPointer(), stackTop - stackSize);
+  EXPECT_LT(process_->getStackPointer(), stackTop);
+  for (auto& vma : process_->getMemRegion()->getVmaList())
+    EXPECT_FALSE(vma.hasFile());
+}
+
+TEST_F(VirtMemTest, MmapFixedAtZero) {
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto before = vmaRanges();
+
+  // MAP_FIXED below mmap_min_addr is refused
+  EXPECT_EQ(
+      os_->getSyscallHandler()->mmap(0, PAGE_SIZE, 0, SIMENG_MAP_FIXED, -1, 0),
+      -1);
+  EXPECT_EQ(os_->getSyscallHandler()->mmap(0x10, PAGE_SIZE, 0, SIMENG_MAP_FIXED,
+                                           -1, 0),
+            -1);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // Without MAP_FIXED, 0 means "no hint" and mapping goes elsewhere
+  EXPECT_GT(os_->getSyscallHandler()->mmap(0, PAGE_SIZE, 0, 0, -1, 0), 0);
+  EXPECT_EQ(process_->getMemRegion()->getVMASize(), before.size() + 1);
+}
+
+TEST_F(VirtMemTest, MmapFullUnchanged) {
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto* handler = os_->getSyscallHandler().get();
+  const auto before = vmaRanges();
+
+  // Larger than the whole mmap area
+  EXPECT_EQ(handler->mmap(0, 1ull << 48, 3, SIMENG_MAP_PRIVATE, -1, 0),
+            -ENOMEM);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // Length wraps to 0 when page-aligned
+  EXPECT_EQ(handler->mmap(0, UINT64_MAX, 3, SIMENG_MAP_PRIVATE, -1, 0),
+            -ENOMEM);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // Zero length (TODO: Should be -EINVAL)
+  EXPECT_EQ(handler->mmap(0, 0, 3, SIMENG_MAP_PRIVATE, -1, 0), -ENOMEM);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // MAP_FIXED range running past 2^64
+  EXPECT_EQ(handler->mmap(0xFFFFFFFFFFFF0000, 2 * PAGE_SIZE, 3,
+                          SIMENG_MAP_PRIVATE | SIMENG_MAP_FIXED, -1, 0),
+            -ENOMEM);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // The region still works afterwards
+  int64_t ret = handler->mmap(0, PAGE_SIZE, 3, SIMENG_MAP_PRIVATE, -1, 0);
+  EXPECT_GT(ret, 0);
+  EXPECT_EQ(vmaRanges().size(), before.size() + 1);
+}
+
+TEST_F(VirtMemTest, MunmapInvalidLength) {
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto* handler = os_->getSyscallHandler().get();
+
+  // A two-page mapping for the bad calls to split or overlap
+  int64_t addr = handler->mmap(0, 2 * PAGE_SIZE, 3, SIMENG_MAP_PRIVATE, -1, 0);
+  ASSERT_GT(addr, 0);
+  const auto before = vmaRanges();
+
+  EXPECT_EQ(handler->munmap(addr, 0), -1);
+  EXPECT_EQ(vmaRanges(), before);
+
+  EXPECT_EQ(handler->munmap(addr, UINT64_MAX - PAGE_SIZE), -1);
+  EXPECT_EQ(vmaRanges(), before);
+
+  EXPECT_EQ(handler->munmap(addr, 1ull << 48), -1);
+  EXPECT_EQ(vmaRanges(), before);
+
+  EXPECT_EQ(handler->munmap(addr + 1, PAGE_SIZE), -1);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // A valid unmap still works
+  EXPECT_EQ(handler->munmap(addr, 2 * PAGE_SIZE), 2 * PAGE_SIZE);
+  EXPECT_EQ(vmaRanges().size(), before.size() - 1);
+  EXPECT_EQ(process_->getMemRegion()->getVMAFromAddr(addr).vmSize_, 0);
+}
+
+TEST_F(VirtMemTest, BrkShrinkRegrowZeroed) {
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto* handler = os_->getSyscallHandler().get();
+  const uint64_t noMapping =
+      masks::faults::pagetable::FAULT | masks::faults::pagetable::TRANSLATE;
+
+  // First page above the up-front (reserved) heap
+  const uint64_t brkStart = process_->getHeapStart();
+  const uint64_t reservedEnd = brkStart + upAlign(heapSize_, PAGE_SIZE);
+  const uint64_t page = reservedEnd;
+
+  // Grow past the reserved heap; the new page is backed on demand
+  EXPECT_EQ(handler->brk(page + PAGE_SIZE), page + PAGE_SIZE);
+  EXPECT_EQ(process_->translate(page), noMapping);
+  os_->handleVAddrTranslation(page, process_->getTID());
+  uint64_t paddr = process_->translate(page);
+  ASSERT_NE(paddr, noMapping);
+
+  // Write data into it
+  std::vector<char> data(64, 'X');
+  memory_->sendUntimedData(data, paddr, data.size());
+  ASSERT_EQ(memory_->getUntimedData(paddr, data.size()), data);
+
+  // Shrink back to the end of the reserved heap: the page is released
+  EXPECT_EQ(handler->brk(reservedEnd), reservedEnd);
+  EXPECT_EQ(process_->getMemRegion()->getVMAFromAddr(page).vmSize_, 0);
+  EXPECT_EQ(process_->translate(page), noMapping);
+
+  // Grow again: a fresh page, which reads as zeros
+  EXPECT_EQ(handler->brk(page + PAGE_SIZE), page + PAGE_SIZE);
+  EXPECT_EQ(process_->translate(page), noMapping);
+  os_->handleVAddrTranslation(page, process_->getTID());
+  uint64_t newPaddr = process_->translate(page);
+  ASSERT_NE(newPaddr, noMapping);
+  EXPECT_EQ(memory_->getUntimedData(newPaddr, data.size()),
+            std::vector<char>(data.size(), '\0'));
+}
+
+TEST_F(VirtMemTest, MmapFixedOverStack) {
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto* handler = os_->getSyscallHandler().get();
+  const uint64_t noMapping =
+      masks::faults::pagetable::FAULT | masks::faults::pagetable::TRANSLATE;
+  const uint64_t stackTop = 1ull << 48;
+  const uint64_t stackBottom = stackTop - 8ull * 1024 * 1024;
+
+  // The initial stack page is backed up front; remember where and what it holds
+  const uint64_t sp = process_->getStackPointer();
+  const uint64_t spPaddr = process_->translate(sp);
+  ASSERT_NE(spPaddr, noMapping);
+  const std::vector<char> spData = memory_->getUntimedData(spPaddr, 64);
+
+  // Map two pages over the lower part of the stack
+  const uint64_t fixedAddr = stackBottom + 4 * PAGE_SIZE;
+  EXPECT_EQ(handler->mmap(fixedAddr, 2 * PAGE_SIZE, 3,
+                          SIMENG_MAP_PRIVATE | SIMENG_MAP_FIXED, -1, 0),
+            fixedAddr);
+
+  // The stack VMA is split around the new mapping
+  auto ranges = vmaRanges();
+  auto contains = [&](uint64_t s, uint64_t e) {
+    return std::find(ranges.begin(), ranges.end(), std::make_pair(s, e)) !=
+           ranges.end();
+  };
+  EXPECT_TRUE(contains(stackBottom, fixedAddr));
+  EXPECT_TRUE(contains(fixedAddr, fixedAddr + 2 * PAGE_SIZE));
+  EXPECT_TRUE(contains(fixedAddr + 2 * PAGE_SIZE, stackTop));
+
+  // Both remaining parts of the stack, and the new mapping, fault in on demand
+  for (uint64_t addr : {stackBottom, fixedAddr, fixedAddr + 2 * PAGE_SIZE}) {
+    EXPECT_EQ(process_->translate(addr), noMapping) << std::hex << addr;
+    os_->handleVAddrTranslation(addr, process_->getTID());
+    uint64_t paddr = process_->translate(addr);
+    EXPECT_NE(paddr, noMapping) << std::hex << addr;
+    EXPECT_EQ(memory_->getUntimedData(paddr, 64), std::vector<char>(64, '\0'));
+  }
+
+  // Below the stack (guard gap) there is no VMA, so nothing is mapped
+  os_->handleVAddrTranslation(stackBottom - PAGE_SIZE, process_->getTID());
+  EXPECT_EQ(process_->translate(stackBottom - PAGE_SIZE), noMapping);
+
+  // The initial stack is untouched
+  EXPECT_EQ(process_->translate(sp), spPaddr);
+  EXPECT_EQ(memory_->getUntimedData(spPaddr, 64), spData);
 }
 
 }  // namespace
