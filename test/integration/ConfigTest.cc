@@ -21,6 +21,9 @@ std::string yamlScalar(const std::string& s) {
 
 // Test generated default values are correct
 TEST(ConfigTest, Default) {
+  // Ensure default config is used for test
+  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
+
   // Test key default values exposed in SimInfo
   EXPECT_EQ(simeng::config::SimInfo::getConfigPath(), "Default");
   EXPECT_EQ(simeng::config::SimInfo::getISA(), simeng::config::ISA::AArch64);
@@ -179,7 +182,7 @@ TEST(ConfigTest, Default) {
 
 // Test that getting values from the config returns the correct values
 TEST(ConfigTest, as) {
-  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64);
+  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
   ryml::ConstNodeRef config = simeng::config::SimInfo::getConfig();
   EXPECT_EQ(config["Core"]["ISA"].as<std::string>(), "AArch64");
   EXPECT_EQ(config["Core"]["Clock-Frequency-GHz"].as<float>(), 1.f);
@@ -189,6 +192,7 @@ TEST(ConfigTest, as) {
 
 // Test that editting existing and adding new values is correct
 TEST(ConfigTest, AddConfigValues) {
+  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
   simeng::config::SimInfo::addToConfig("{Core: {Simulation-Mode: outoforder}}");
   simeng::config::SimInfo::addToConfig("{Core: {Key: Value}}");
   simeng::config::SimInfo::addToConfig("{TestA: {Key: Value}}");
