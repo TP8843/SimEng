@@ -16,20 +16,23 @@
 #include "simeng/memory/SimpleMem.hh"
 #include "simeng/util/Math.hh"
 
+using namespace simeng::OS::defaults;
+
 namespace {
 class ProcessTest : public ::testing::Test {
  protected:
-  void initConfig(uint64_t dramSize = 4194304) {
-    simeng::ConfigInit configInit(
-        simeng::config::ISA::AArch64,
-        "{Core: {Simulation-Mode: emulation, Vector-Length: 128, "
-        "Streaming-Vector-Length: 128}, "
-        "Process-Image: {Stack-Size: 10000}, "
-        "Memory-Hierarchy: {DRAM: {Size: " +
-            std::to_string(dramSize) +
-            "}},"
-            "CPU-Info: {Generate-Special-Dir: False},"
-            "Environment-Variables: [\"A=1\"]}");
+  void initConfig(uint64_t dramSize = 4194304, uint64_t stackSize = 10000,
+                  simeng::config::ISA isa = simeng::config::ISA::AArch64) {
+    simeng::ConfigInit configInit(isa,
+                                  "{Core: {Simulation-Mode: emulation}, "
+                                  "Process-Image: {Stack-Size: " +
+                                      std::to_string(stackSize) +
+                                      "}, "
+                                      "Memory-Hierarchy: {DRAM: {Size: " +
+                                      std::to_string(dramSize) +
+                                      "}},"
+                                      "CPU-Info: {Generate-Special-Dir: False},"
+                                      "Environment-Variables: [\"A=1\"]}");
   }
 
   void SetUp() override { initConfig(); }
@@ -57,9 +60,8 @@ class ProcessTest : public ::testing::Test {
                              uint64_t vaddr, size_t size) {
     std::vector<char> out;
     while (size > 0) {
-      uint64_t chunk = std::min<uint64_t>(
-          size, simeng::OS::defaults::PAGE_SIZE -
-                    (vaddr % simeng::OS::defaults::PAGE_SIZE));
+      uint64_t chunk =
+          std::min<uint64_t>(size, PAGE_SIZE - (vaddr % PAGE_SIZE));
       uint64_t paddr = proc->translate(vaddr);
       EXPECT_FALSE(simeng::OS::masks::faults::hasFault(paddr))
           << std::hex << vaddr;
@@ -197,7 +199,7 @@ TEST_F(ProcessTest, InitialStack) {
   currAddr += 8;
   EXPECT_EQ(readU64(process_, currAddr), simeng::OS::auxVec::AT_PAGESZ);
   currAddr += 8;
-  EXPECT_EQ(readU64(process_, currAddr), simeng::OS::defaults::PAGE_SIZE);
+  EXPECT_EQ(readU64(process_, currAddr), PAGE_SIZE);
 
   // Check AT_PHDR
   currAddr += 8;
@@ -275,16 +277,15 @@ TEST_F(ProcessTest, Vmas) {
   for (auto& phdr : elf.getExecutable()->loadable_phdrs) {
     simeng::OS::VMA vma =
         process_->getMemRegion()->getVMAFromAddr(phdr.p_vaddr);
-    uint64_t start = downAlign(phdr.p_vaddr, simeng::OS::defaults::PAGE_SIZE);
+    uint64_t start = downAlign(phdr.p_vaddr, PAGE_SIZE);
     EXPECT_EQ(vma.vmStart_, start);
-    EXPECT_EQ(vma.vmSize_, upAlign(phdr.p_vaddr + phdr.p_memsz,
-                                   simeng::OS::defaults::PAGE_SIZE) -
-                               start);
+    EXPECT_EQ(vma.vmSize_,
+              upAlign(phdr.p_vaddr + phdr.p_memsz, PAGE_SIZE) - start);
   }
 
   // Stack VMA
   uint64_t stackEnd = 1ull << 48;
-  uint64_t stackSize = (8 * 1024 * 1024);
+  uint64_t stackSize = upAlign(10000, PAGE_SIZE);
   uint64_t stackStart = stackEnd - stackSize;
   simeng::OS::VMA stackVma =
       process_->getMemRegion()->getVMAFromAddr(stackStart);
@@ -303,6 +304,45 @@ TEST_F(ProcessTest, OutOfMemory) {
   initConfig(200000);
   EXPECT_EXIT(makeOS(), ::testing::ExitedWithCode(1),
               "Cannot allocate more page frames");
+}
+
+// Stack-Size is honoured exactly (rounded up to a page, no hidden minimum) on
+// both ISAs. RISC-V used to ignore it and always use 8 MiB.
+TEST_F(ProcessTest, StackSizeFromConfig) {
+  const uint64_t stackSize = 2 * PAGE_SIZE;
+  const uint64_t stackTop = 1ull << 48;
+  uint32_t code[4] = {0x00000013, 0x00000013, 0x00000013, 0x00000013};
+
+  for (auto isa : {simeng::config::ISA::RV64, simeng::config::ISA::AArch64}) {
+    SCOPED_TRACE(isa == simeng::config::ISA::RV64 ? "RV64" : "AArch64");
+    initConfig(4194304, stackSize, isa);
+
+    const size_t memorySize = simeng::config::SimInfo::getValue<size_t>(
+        simeng::config::SimInfo::getConfig()["Memory-Hierarchy"]["DRAM"]
+                                            ["Size"]);
+
+    memory_ = std::make_shared<simeng::memory::SimpleMem>(memorySize);
+
+    // Create the instance of the OS
+    os_ = std::make_shared<simeng::OS::SimOS>(
+        memory_,
+        simeng::span<char>(reinterpret_cast<char*>(code), sizeof(code)),
+        [](const simeng::OS::SyscallResult) {}, []() {});
+
+    process_ = os_->getProcess(1);
+
+    simeng::OS::VMA stack =
+        process_->getMemRegion()->getVMAFromAddr(stackTop - 1);
+    EXPECT_EQ(stack.vmStart_, stackTop - stackSize);
+    EXPECT_EQ(stack.vmEnd_, stackTop);
+    EXPECT_GT(process_->getStackPointer(), stackTop - stackSize);
+  }
+}
+
+TEST_F(ProcessTest, StackTooSmallExits) {
+  std::string longArg(2 * PAGE_SIZE, 'a');
+  EXPECT_EXIT(makeOS(defaultExecutablePath_, {longArg}),
+              ::testing::ExitedWithCode(1), "exceeds Stack-Size");
 }
 
 }  // namespace

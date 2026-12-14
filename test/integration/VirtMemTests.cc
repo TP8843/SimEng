@@ -14,13 +14,16 @@ namespace {
 class VirtMemTest : public ::testing::Test {
  protected:
   const uint64_t heapSize_ = 100000;
+  const uint64_t stackSize_ = 8388608;
 
   const std::string partialConfig =
       "{Core: {ISA: AArch64, Simulation-Mode: emulation, Clock-Frequency-GHz: "
       "2.5}, "
       "Process-Image: {Heap-Size: " +
       std::to_string(heapSize_) +
-      ", Stack-Size: 100000}, "
+      ", Stack-Size: " +
+      std::to_string(stackSize_) +
+      "}, "
       "Memory-Hierarchy: {DRAM: {Interface-Type: Flat, Size: 4194304}}, "
       "CPU-Info: {Generate-Special-Dir: False}}";
 
@@ -326,7 +329,6 @@ TEST_F(VirtMemTest, InitialLayout) {
   const uint64_t brk = upAlign(sizeof(hex_), PAGE_SIZE);
   const uint64_t heapEnd = brk + upAlign(heapSize_, PAGE_SIZE);
   const uint64_t stackTop = 1ull << 48;
-  const uint64_t stackSize = 8ull * 1024 * 1024;  // 100000 < 8 MiB minimum
 
   ASSERT_EQ(memRegion->getVMASize(), 3);
   std::vector<std::pair<uint64_t, uint64_t>> ranges = vmaRanges();
@@ -334,12 +336,12 @@ TEST_F(VirtMemTest, InitialLayout) {
   EXPECT_EQ(ranges, (std::vector<std::pair<uint64_t, uint64_t>>{
                         {0, brk},
                         {brk, heapEnd},
-                        {stackTop - stackSize, stackTop},
+                        {stackTop - stackSize_, stackTop},
                     }));
 
   EXPECT_EQ(process_->getHeapStart(), brk);
   EXPECT_EQ(memRegion->getBrk(), brk);
-  EXPECT_GT(process_->getStackPointer(), stackTop - stackSize);
+  EXPECT_GT(process_->getStackPointer(), stackTop - stackSize_);
   EXPECT_LT(process_->getStackPointer(), stackTop);
   for (auto& vma : process_->getMemRegion()->getVmaList())
     EXPECT_FALSE(vma.hasFile());
@@ -465,7 +467,7 @@ TEST_F(VirtMemTest, MmapFixedOverStack) {
   const uint64_t noMapping =
       masks::faults::pagetable::FAULT | masks::faults::pagetable::TRANSLATE;
   const uint64_t stackTop = 1ull << 48;
-  const uint64_t stackBottom = stackTop - 8ull * 1024 * 1024;
+  const uint64_t stackBottom = stackTop - stackSize_;
 
   // The initial stack page is backed up front; remember where and what it holds
   const uint64_t sp = process_->getStackPointer();

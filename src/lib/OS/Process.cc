@@ -65,6 +65,12 @@ uint64_t Process::getEntryPoint() const {
 
 uint64_t Process::getStackPointer() const { return initStackPtr_; }
 
+uint64_t Process::getConfigStackSize() const {
+  uint64_t stackSize;
+  config::SimInfo::getConfig()["Process-Image"]["Stack-Size"] >> stackSize;
+  return upAlign(stackSize, PAGE_SIZE);
+}
+
 void Process::loadInstructions(span<char>& instructions, uint64_t brk, size_t simMemSize) {
   ryml::ConstNodeRef config = config::SimInfo::getConfig();
   uint64_t heapSize;
@@ -258,13 +264,7 @@ uint64_t Process::setupMemRegion<arch::aarch64::Architecture>(uint64_t brk) {
   uint64_t stack_top = 1;
   stack_top = stack_top << 48;
 
-  ryml::ConstNodeRef config = config::SimInfo::getConfig();
-  uint64_t stack_size;
-  config["Process-Image"]["Stack-Size"] >> stack_size;
-  stack_size = upAlign(stack_size, PAGE_SIZE);
-  uint64_t minSize = 8ull * 1024ull * 1024ull;
-  stack_size = std::max(minSize, stack_size);
-
+  uint64_t stack_size = getConfigStackSize();
   uint64_t stack_end = stack_top - stack_size;
   uint64_t stack_guard_gap = (256 << 16);
 
@@ -311,7 +311,7 @@ uint64_t Process::setupMemRegion<arch::riscv::Architecture>(uint64_t brk) {
 
   // uint64_t stack_top = 0x00007fffffffffff;
   uint64_t stack_top = 0x0001000000000000;
-  uint64_t stack_size = 8 * 1024 * 1024;
+  uint64_t stack_size = getConfigStackSize();
   uint64_t stack_end = stack_top - stack_size;
   uint64_t stack_guard_gap = (256 << 12);
 

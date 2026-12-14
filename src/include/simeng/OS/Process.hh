@@ -274,6 +274,9 @@ class Process {
                        syscalls::prlimit::RLIM_INF};
 
  private:
+   /** Get the stack size from the config, rounded up to a whole page. */
+   uint64_t getConfigStackSize() const;
+
   /** Create and populate the initial process stack and returns the stack
    * pointer. */
   uint64_t createStack(uint64_t stackStart);

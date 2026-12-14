@@ -411,8 +411,9 @@ void ModelConfig::setExpectations(bool isDefault) {
   expectations_["Process-Image"]["Heap-Size"].setValueBounds<uint64_t>(
       1, UINT64_MAX);
 
+  // Default stack size is 8 MiB on Linux
   expectations_["Process-Image"].addChild(
-      ExpectationNode::createExpectation<uint64_t>(100000, "Stack-Size"));
+      ExpectationNode::createExpectation<uint64_t>(8388608, "Stack-Size"));
   expectations_["Process-Image"]["Stack-Size"].setValueBounds<uint64_t>(
       1, UINT64_MAX);
 
