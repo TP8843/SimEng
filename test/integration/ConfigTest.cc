@@ -2,7 +2,9 @@
 #include <iostream>
 
 #include "gtest/gtest.h"
+#include "simeng/OS/Constants.hh"
 #include "simeng/config/SimInfo.hh"
+#include "simeng/util/Math.hh"
 #include "simeng/version.hh"
 
 namespace {
@@ -456,5 +458,41 @@ TEST(ConfigTest, configFromFile) {
 }
 // getPhysRegStruct()
 // getPhysRegQuantities()
+
+TEST(ConfigTest, DramSizeLowerBound) {
+  using simeng::OS::defaults::PAGE_SIZE;
+  const uint64_t heapSize = 100000;
+  const uint64_t bound = upAlign(heapSize, PAGE_SIZE) + PAGE_SIZE;
+  auto config = [](uint64_t heap, uint64_t dram, uint64_t stack = 100000) {
+    return "{Process-Image: {Heap-Size: " + std::to_string(heap) +
+           ", Stack-Size: " + std::to_string(stack) +
+           "}, Memory-Hierarchy: {DRAM: {Size: " + std::to_string(dram) + "}}}";
+  };
+
+  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
+
+  // One byte below the bound is rejected
+  ASSERT_DEATH(
+      { simeng::config::SimInfo::addToConfig(config(heapSize, bound - 1)); },
+      "- Memory-Hierarchy:DRAM:Size " + std::to_string(bound - 1) +
+          " not in the bounds \\{" + std::to_string(bound) + " to");
+
+  // Exactly the bound is accepted
+  simeng::config::SimInfo::addToConfig(config(heapSize, bound));
+
+  // A large Stack-Size doesn't raise the bound
+  simeng::config::SimInfo::addToConfig(config(heapSize, bound, 1ull << 30));
+
+  // The heap is rounded up to whole pages: 1 byte of heap needs 2 pages
+  ASSERT_DEATH(
+      { simeng::config::SimInfo::addToConfig(config(1, 2 * PAGE_SIZE - 1)); },
+      "not in the bounds \\{" + std::to_string(2 * PAGE_SIZE) + " to");
+  simeng::config::SimInfo::addToConfig(config(1, 2 * PAGE_SIZE));
+
+  // An invalid Heap-Size is reported before the bound is used
+  ASSERT_DEATH(
+      { simeng::config::SimInfo::addToConfig(config(0, bound)); },
+      "Invalid \"Heap-Size\" value of \"0\"");
+}
 
 }  // namespace

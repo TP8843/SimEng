@@ -4,6 +4,7 @@
 // include guard skips the implementation and libsimeng fails to link with
 // undefined c4::yml symbols.
 #define RYML_SINGLE_HDR_DEFINE_NOW
+#include "simeng/OS/Constants.hh"
 #include "simeng/config/ModelConfig.hh"
 
 #include <cmath>
@@ -415,39 +416,31 @@ void ModelConfig::setExpectations(bool isDefault) {
   expectations_["Process-Image"]["Stack-Size"].setValueBounds<uint64_t>(
       1, UINT64_MAX);
 
-  // Early check on ["Process-Image"][wildcard] as values are needed to inform
-  // the expected lower bound of the ["Memory-Hierarchy"]["DRAM"]["Size"] value
-  uint64_t simMemLowerBound = 500000;
-  if (!isDefault) {
-    simMemLowerBound = 0;
-    uint64_t regionSize = 0;
-    std::vector<std::string> subFields = {"Heap-Size", "Stack-Size"};
-    // Get the size of each process image region to determine the lower bound of
-    // the simulated memory size
-    for (const auto& field : subFields) {
-      // Default value if not specified in config file
-      regionSize =
-          expectations_["Process-Image"][field].getDefault<uint64_t>();
-
-      if (configTree_.rootref().has_child(ryml::to_csubstr("Process-Image")) && 
-          configTree_["Process-Image"].has_child(ryml::to_csubstr(field))) {
-            ValidationResult result =
-                expectations_["Process-Image"][field].validateConfigNode(
-                    configTree_["Process-Image"][ryml::to_csubstr(field)]);
-            configTree_["Process-Image"][ryml::to_csubstr(field)] >> regionSize;
-            if (!result.valid) {
-                std::cerr
-                    << "[SimEng:ModelConfig] Invalid \"" << field << "\" value of \""
-                    << regionSize << "\" passed in config file due to \""
-                    << result.message
-                    << "\" error. Cannot continue with config validation. Exiting."
-                    << std::endl;
-                exit(1);
-            }      
-        }
-        simMemLowerBound += regionSize;
+  // Early check on ["Process-Image"]["Heap-Size"], needed for the lower bound
+  // of ["Memory-Hierarchy"]["DRAM"]["Size"]. Only the heap and initial stack
+  // page are backed up front; the rest of the stack is reserved and backed on
+  // demand, and the code size is checked when the process is loaded.
+  uint64_t heapSize =
+    expectations_["Process-Image"]["Heap-Size"].getDefault<uint64_t>();
+  if (configTree_.rootref().has_child("Process-Image") &&
+      configTree_["Process-Image"].has_child("Heap-Size")) {
+    ValidationResult result =
+      expectations_["Process-Image"]["Heap-Size"].validateConfigNode(
+          configTree_["Process-Image"]["Heap-Size"]);
+    configTree_["Process-Image"]["Heap-Size"] >> heapSize;
+    if (!result.valid) {
+      std::cerr
+          << "[SimEng:ModelConfig] Invalid \"Heap-Size\" value of \""
+          << heapSize << "\" passed in config file due to \""
+          << result.message
+          << "\" error. Cannot continue with config validation. Exiting."
+          << std::endl;
+      exit(1);
     }
   }
+
+  uint64_t simMemLowerBound =
+    upAlign(heapSize, OS::defaults::PAGE_SIZE) + OS::defaults::PAGE_SIZE;
 
   // Register-Set
   expectations_.addChild(ExpectationNode::createExpectation("Register-Set"));
