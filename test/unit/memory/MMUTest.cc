@@ -7,6 +7,7 @@
 #include "../MockInstruction.hh"
 #include "gmock/gmock.h"
 #include "simeng/Instruction.hh"
+#include "simeng/OS/Constants.hh"
 #include "simeng/Port.hh"
 #include "simeng/RegisterValue.hh"
 #include "simeng/config/ModelConfig.hh"
@@ -18,6 +19,7 @@
 
 using namespace testing;
 using namespace simeng::memory;
+using namespace simeng::OS::masks;
 
 namespace {
 std::shared_ptr<NiceMock<simeng::MockInstruction>> makeInsn(
@@ -100,6 +102,32 @@ class MMUTest : public ::testing::Test {
     ASSERT_FALSE(mmu_->hasPendingRequests()) << "MMU did not drain";
   }
 
+  /** Replace the MMU's connection to memory with a spy port which records
+   * whether each packet is atomic before passing it on to `memory_`. If
+   * `failAtomicWrites` is set, atomic writes are not performed and are
+   * returned marked as failed, as an LL/SC monitor would for a lost
+   * reservation. Must be called after `initConfig()`. */
+  void useSpyMemory(bool failAtomicWrites = false) {
+    spyPort_ = std::make_shared<simeng::Port<std::unique_ptr<MemPacket>>>();
+    auto* port = spyPort_.get();
+    spyPort_->registerReceiver([this, port, failAtomicWrites](
+                                   std::unique_ptr<MemPacket> pkt) {
+      if (pkt->isRead())
+        readAtomic_.push_back(pkt->isAtomic());
+      else
+        writeAtomic_.push_back(pkt->isAtomic());
+
+      if (failAtomicWrites && pkt->isWrite() && pkt->isAtomic()) {
+        pkt->turnIntoWriteResponse();
+        pkt->markAsFailed();
+      } else {
+        memory_->requestAccess(pkt);
+      }
+      port->send(std::move(pkt));
+    });
+    spyConnection_.connect(spyPort_, mmuPort_);
+  }
+
   VAddrTranslator translator_ = [](uint64_t vaddr, uint64_t pid,
                                    bool reverse) -> uint64_t { return vaddr; };
 
@@ -108,6 +136,12 @@ class MMUTest : public ::testing::Test {
   std::shared_ptr<MMU> mmu_;
   std::shared_ptr<simeng::Port<std::unique_ptr<MemPacket>>> mmuPort_;
   simeng::PortMediator<std::unique_ptr<MemPacket>> connection_;
+
+  // Spy memory connection (see `useSpyMemory()`)
+  std::shared_ptr<simeng::Port<std::unique_ptr<MemPacket>>> spyPort_;
+  simeng::PortMediator<std::unique_ptr<MemPacket>> spyConnection_;
+  std::vector<bool> readAtomic_;
+  std::vector<bool> writeAtomic_;
 };
 
 TEST_F(MMUTest, InsnRead) {
@@ -559,6 +593,415 @@ TEST_F(MMUTest, EmulationLiftsLimits) {
   mmu_->tick();
   EXPECT_EQ(mmu_->getNumDataReads(), 3);
   EXPECT_FALSE(mmu_->hasPendingRequests());
+}
+
+TEST_F(MMUTest, TranslationDataAbortLoad) {
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | faults::pagetable::DATA_ABORT;
+  };
+  initConfig();
+  
+  auto load = makeLoad({{0x0, 40}});
+  EXPECT_CALL(*load,
+              supplyData(0x0, Property(&simeng::RegisterValue::size, 0u)));
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_TRUE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 0);
+}
+
+
+TEST_F(MMUTest, TranslationDataIgnoredLoad) {
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | faults::pagetable::IGNORED;
+  };
+  initConfig();
+
+  // Put non-zero data in physical memory; an ignored load must not see it
+  memory_->sendUntimedData(std::vector<char>(8, 'X'), 0x0, 8);
+  
+  auto load = makeLoad({{0x0, 8}});
+  EXPECT_CALL(*load, supplyData(0x0, Property(&simeng::RegisterValue::get<uint64_t>, 0)));
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_TRUE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 1);
+}
+
+TEST_F(MMUTest, TranslationDataAbortStore) {
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | faults::pagetable::DATA_ABORT;
+  };
+  initConfig();
+
+  memory_->sendUntimedData(std::vector<char>(8, 'X'), 0x0, 8);
+
+  uint64_t value = 0x1122334455667788;
+  std::vector<simeng::RegisterValue> data = {simeng::RegisterValue(value, 8)};
+  auto store = makeStore({{0x0, 8}});
+  EXPECT_EQ(mmu_->requestWrite(store, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  // Aborted store is never sent to memory, so memory is unchanged
+  EXPECT_EQ(mmu_->getNumDataWrites(), 0);
+  EXPECT_EQ(memory_->getUntimedData(0x0, 8), std::vector<char>(8, 'X'));
+}
+
+TEST_F(MMUTest, TranslationIgnoredStore) {
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | faults::pagetable::IGNORED;
+  };
+  initConfig();
+
+  memory_->sendUntimedData(std::vector<char>(8, 'X'), 0x0, 8);
+
+  uint64_t value = 0x1122334455667788;
+  std::vector<simeng::RegisterValue> data = {simeng::RegisterValue(value, 8)};
+  auto store = makeStore({{0x0, 8}});
+  EXPECT_EQ(mmu_->requestWrite(store, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  // Ignored store is sent, but memory drops it
+  EXPECT_EQ(mmu_->getNumDataWrites(), 1);
+  EXPECT_EQ(memory_->getUntimedData(0x0, 8), std::vector<char>(8, 'X'));
+}
+
+TEST_F(MMUTest, TranslationDataAbortInsnRead) {
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | faults::pagetable::DATA_ABORT;
+  };
+  initConfig();
+
+  mmu_->requestInstrRead({0x100, 8});
+  tickUntilIdle();
+
+  auto completed = mmu_->getCompletedInstrReads();
+  ASSERT_EQ(completed.size(), 1);
+  EXPECT_EQ(completed[0].target.vaddr, 0x100);
+  EXPECT_EQ(completed[0].data.size(), 0);
+  EXPECT_EQ(mmu_->getNumInsnReads(), 0);
+}
+
+TEST_F(MMUTest, TranslationIgnoredInsnRead) {
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | faults::pagetable::IGNORED;
+  };
+  initConfig();
+
+  memory_->sendUntimedData(std::vector<char>(8, 'X'), 0x100, 8);
+
+  mmu_->requestInstrRead({0x100, 8});
+  tickUntilIdle();
+
+  // Unlike data loads, an ignored instruction read is treated as an abort
+  auto completed = mmu_->getCompletedInstrReads();
+  ASSERT_EQ(completed.size(), 1);
+  EXPECT_EQ(completed[0].target.vaddr, 0x100);
+  EXPECT_EQ(completed[0].data.size(), 0);
+  EXPECT_EQ(mmu_->getNumInsnReads(), 1);
+}
+
+TEST_F(MMUTest, TranslationPendingLoad) {
+  // Translation is pending until the page table has been updated
+  bool resolved = false;
+  translator_ = [&resolved](uint64_t vaddr, uint64_t tid,
+                            bool reverse) -> uint64_t {
+    return resolved ? vaddr
+                    : faults::pagetable::FAULT | faults::pagetable::PENDING;
+  };
+  initConfig();
+
+  uint64_t value = 0x1122334455667788;
+  memory_->sendUntimedData(
+      std::vector<char>(reinterpret_cast<char*>(&value),
+                        reinterpret_cast<char*>(&value) + 8),
+      0x100, 8);
+
+  auto load = makeLoad({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::TRANSLATION);
+  EXPECT_EQ(load->getPendingTranslation(), pendingState::WAITING);
+  EXPECT_TRUE(mmu_->hasPendingRequests());
+
+  // Nothing is sent while the translation is pending
+  for (int i = 0; i < 5; i++) mmu_->tick();
+  EXPECT_FALSE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 0);
+  EXPECT_TRUE(mmu_->hasPendingRequests());
+
+  // Resolve the translation; the instruction must then be re-requested
+  resolved = true;
+  mmu_->supplyDelayedTranslation(0x100, 0x100);
+  EXPECT_EQ(load->getPendingTranslation(), pendingState::COMPLETE);
+  EXPECT_FALSE(mmu_->hasPendingRequests());
+
+  EXPECT_CALL(*load, supplyData(0x100, Property(
+                                           &simeng::RegisterValue::get<uint64_t>,
+                                           value)));
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_TRUE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 1);
+}
+
+TEST_F(MMUTest, TranslationPendingLoadAbort) {
+  // Translation is pending, then resolves to a data abort
+  bool resolved = false;
+  translator_ = [&resolved](uint64_t vaddr, uint64_t tid,
+                            bool reverse) -> uint64_t {
+    return faults::pagetable::FAULT | (resolved ? faults::pagetable::DATA_ABORT
+                                                : faults::pagetable::PENDING);
+  };
+  initConfig();
+
+  auto load = makeLoad({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::TRANSLATION);
+
+  resolved = true;
+  mmu_->supplyDelayedTranslation(
+      0x100, faults::pagetable::FAULT | faults::pagetable::DATA_ABORT);
+  EXPECT_FALSE(mmu_->hasPendingRequests());
+
+  EXPECT_CALL(*load,
+              supplyData(0x100, simeng::RegisterValue()));
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_TRUE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 0);
+}
+
+TEST_F(MMUTest, TranslationPendingStore) {
+  bool resolved = false;
+  translator_ = [&resolved](uint64_t vaddr, uint64_t tid,
+                            bool reverse) -> uint64_t {
+    return resolved ? vaddr
+                    : faults::pagetable::FAULT | faults::pagetable::PENDING;
+  };
+  initConfig();
+
+  uint64_t value = 0x1122334455667788;
+  std::vector<simeng::RegisterValue> data = {simeng::RegisterValue(value, 8)};
+  auto store = makeStore({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestWrite(store, {data.data(), data.size()}),
+            requestSuccess::TRANSLATION);
+  EXPECT_EQ(store->getPendingTranslation(), pendingState::WAITING);
+
+  for (int i = 0; i < 5; i++) mmu_->tick();
+  EXPECT_EQ(mmu_->getNumDataWrites(), 0);
+  EXPECT_EQ(memory_->getUntimedData(0x100, 8), std::vector<char>(8, '\0'));
+
+  resolved = true;
+  mmu_->supplyDelayedTranslation(0x100, 0x100);
+  EXPECT_EQ(mmu_->requestWrite(store, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_EQ(mmu_->getNumDataWrites(), 1);
+  uint64_t stored;
+  memcpy(&stored, memory_->getUntimedData(0x100, 8).data(), 8);
+  EXPECT_EQ(stored, value);
+}
+
+TEST_F(MMUTest, TranslationPendingAtIssue) {
+  // Translation succeeds when the request is made, but is pending by the time
+  // the packet is issued, so the packet itself waits for the translation
+  uint64_t result = 0;
+  bool identity = true;
+  translator_ = [&](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return identity ? vaddr : result;
+  };
+  initConfig();
+
+  uint64_t value = 0x1122334455667788;
+  memory_->sendUntimedData(
+      std::vector<char>(reinterpret_cast<char*>(&value),
+                        reinterpret_cast<char*>(&value) + 8),
+      0x100, 8);
+
+  auto load = makeLoad({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+
+  identity = false;
+  result = faults::pagetable::FAULT | faults::pagetable::PENDING;
+  for (int i = 0; i < 5; i++) mmu_->tick();
+  EXPECT_FALSE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 0);
+  EXPECT_TRUE(mmu_->hasPendingRequests());
+
+  // The released packet is translated again when it is reissued
+  identity = true;
+  mmu_->supplyDelayedTranslation(0x100, 0x100);
+  EXPECT_CALL(*load, supplyData(0x100, Property(
+                                           &simeng::RegisterValue::get<uint64_t>,
+                                           value)));
+  tickUntilIdle();
+
+  EXPECT_TRUE(load->hasAllData());
+  EXPECT_EQ(mmu_->getNumDataReads(), 1);
+}
+
+TEST_F(MMUTest, TranslationPendingAtIssueAbort) {
+  bool identity = true;
+  translator_ = [&](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return identity ? vaddr
+                    : faults::pagetable::FAULT | faults::pagetable::PENDING;
+  };
+  initConfig();
+
+  auto load = makeLoad({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+
+  identity = false;
+  mmu_->tick();
+  EXPECT_TRUE(mmu_->hasPendingRequests());
+
+  // A delayed data abort fails the waiting packet straight away
+  EXPECT_CALL(*load,
+              supplyData(0x100, Property(&simeng::RegisterValue::size, 0u)));
+  mmu_->supplyDelayedTranslation(
+      0x100, faults::pagetable::FAULT | faults::pagetable::DATA_ABORT);
+
+  EXPECT_TRUE(load->hasAllData());
+  EXPECT_FALSE(mmu_->hasPendingRequests());
+  EXPECT_EQ(mmu_->getNumDataReads(), 0);
+}
+
+TEST_F(MMUTest, TranslationNonIdentity) {
+  // Virtual address 0x0 maps to physical address 0x1000
+  translator_ = [](uint64_t vaddr, uint64_t tid, bool reverse) -> uint64_t {
+    return vaddr + 0x1000;
+  };
+  initConfig();
+
+  uint64_t value1 = 0x1122334455667788;
+  memory_->sendUntimedData(
+      std::vector<char>(reinterpret_cast<char*>(&value1),
+                        reinterpret_cast<char*>(&value1) + 8),
+      0x1000, 8);
+
+  auto load = makeLoad({{0x0, 8}});
+  EXPECT_CALL(*load, supplyData(0x0, Property(
+                                         &simeng::RegisterValue::get<uint64_t>,
+                                         value1)));
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+  EXPECT_TRUE(load->hasAllData());
+
+  // Stores are also written to the physical address
+  uint64_t value2 = 0x99AABBCCDDEEFF11;
+  std::vector<simeng::RegisterValue> data = {simeng::RegisterValue(value2, 8)};
+  auto store = makeStore({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestWrite(store, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  uint64_t stored;
+  memcpy(&stored, memory_->getUntimedData(0x1100, 8).data(), 8);
+  EXPECT_EQ(stored, value2);
+  EXPECT_EQ(memory_->getUntimedData(0x100, 8), std::vector<char>(8, '\0'));
+}
+
+TEST_F(MMUTest, TranslatorReceivesTid) {
+  std::vector<uint64_t> tids;
+  translator_ = [&tids](uint64_t vaddr, uint64_t tid,
+                        bool reverse) -> uint64_t {
+    tids.push_back(tid);
+    return vaddr;
+  };
+  initConfig();
+
+  mmu_->setTid(5);
+  EXPECT_EQ(mmu_->getTid(), 5);
+
+  auto load = makeLoad({{0x100, 8}});
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  ASSERT_FALSE(tids.empty());
+  for (uint64_t tid : tids) EXPECT_EQ(tid, 5);
+}
+
+TEST_F(MMUTest, LoadReservedCompletes) {
+  initConfig();
+  useSpyMemory();
+
+  uint64_t value = 0x1122334455667788;
+  EXPECT_EQ(mmu_->requestWrite({0x2FC, 8}, simeng::RegisterValue(value, 8)),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  // Normal load: packets are not atomic
+  auto load = makeLoad({{0x2FC, 8}});
+  EXPECT_EQ(mmu_->requestRead(load), requestSuccess::SUCCESS);
+  tickUntilIdle();
+  EXPECT_EQ(readAtomic_, std::vector<bool>({false, false}));
+
+  // Load-reserved split across a cache line: every packet is atomic
+  readAtomic_.clear();
+  auto ldxr = makeLoad({{0x2FC, 8}});
+  ON_CALL(*ldxr, isLoadReserved()).WillByDefault(Return(true));
+  EXPECT_CALL(*ldxr, supplyData(0x2FC, Property(
+                                           &simeng::RegisterValue::get<uint64_t>,
+                                           value)));
+  EXPECT_EQ(mmu_->requestRead(ldxr), requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_TRUE(ldxr->hasAllData());
+  EXPECT_EQ(readAtomic_, std::vector<bool>({true, true}));
+}
+
+TEST_F(MMUTest, StoreCondSuccess) {
+  initConfig();
+  useSpyMemory();
+
+  uint64_t value = 0x1122334455667788;
+  std::vector<simeng::RegisterValue> data = {simeng::RegisterValue(value, 8)};
+
+  auto stxr = makeStore({{0x2FC, 8}});
+  ON_CALL(*stxr, isStoreCond()).WillByDefault(Return(true));
+  EXPECT_CALL(*stxr, updateCondStoreResult(true)).Times(1);
+  EXPECT_EQ(mmu_->requestWrite(stxr, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_EQ(writeAtomic_, std::vector<bool>({true, true}));
+  uint64_t stored;
+  memcpy(&stored, memory_->getUntimedData(0x2FC, 8).data(), 8);
+  EXPECT_EQ(stored, value);
+}
+
+TEST_F(MMUTest, StoreCondFail) {
+  initConfig();
+  useSpyMemory(true);
+
+  uint64_t value = 0x1122334455667788;
+  std::vector<simeng::RegisterValue> data = {simeng::RegisterValue(value, 8)};
+
+  auto stxr = makeStore({{0x100, 8}});
+  ON_CALL(*stxr, isStoreCond()).WillByDefault(Return(true));
+  EXPECT_CALL(*stxr, updateCondStoreResult(false)).Times(1);
+  EXPECT_EQ(mmu_->requestWrite(stxr, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  EXPECT_FALSE(mmu_->hasPendingRequests());
+  EXPECT_EQ(memory_->getUntimedData(0x100, 8), std::vector<char>(8, '\0'));
+
+  // A normal store is not atomic, so it is unaffected and reports no result
+  auto str = makeStore({{0x100, 8}});
+  EXPECT_CALL(*str, updateCondStoreResult(_)).Times(0);
+  EXPECT_EQ(mmu_->requestWrite(str, {data.data(), data.size()}),
+            requestSuccess::SUCCESS);
+  tickUntilIdle();
+
+  uint64_t stored;
+  memcpy(&stored, memory_->getUntimedData(0x100, 8).data(), 8);
+  EXPECT_EQ(stored, value);
 }
 
 }  // namespace
