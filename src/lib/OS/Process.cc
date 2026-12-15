@@ -157,9 +157,12 @@ void Process::loadElf(Elf& elf) {
         startAddr, size, 0, syscalls::mmap::flags::SIMENG_MAP_FIXED,
         HostFileMMap());
 
-    assert(retAddr == startAddr &&
-           "Address returned from mmapRegion MAP_FIXED is not the same as "
-           "supplied arg.");
+    if (retAddr != static_cast<int64_t>(startAddr)) {
+      std::cerr << "[SimEng:Process] Failed to map ELF segment at 0x"
+                << std::hex << startAddr << std::dec << " (size " << size
+                << "): error " << retAddr << std::endl;
+      std::exit(1);
+    }
 
     // Map each section of the elf and populate the page table.
     paddr = OS_->requestPageFrames(size);
