@@ -2,74 +2,48 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 
+#include "simeng/OS/Errno.hh"
+
 namespace simeng {
 namespace OS {
-HostFileMMap HostBackedFileMMaps::mapfd(int fd, size_t len, off_t offset) {
-  if (offset & (PAGE_SIZE - 1)) {
-    std::cerr << "[SimEng:HostBackedFileMMaps] Failed to create Host backed "
-                 "file mapping. Offset is not aligned "
-                 "to page size: "
-              << offset << std::endl;
-    std::exit(1);
-  }
-  struct stat* statbuf = (struct stat*)malloc(sizeof(struct stat));
-  int fstatResult = fstat(fd, statbuf);
-  if (fstatResult < 0) {
-    std::cerr << "[SimEng:HostBackedFileMMaps] fstat failed: Cannot create "
-                 "host backed file mmap for file "
-                 "descriptor - "
-              << fd << std::endl;
-    free(statbuf);
-    std::exit(1);
-  }
-  off_t fstatFileSize = statbuf->st_size;
-  free(statbuf);
-  if (offset > fstatFileSize) {
-    std::cerr << "[SimEng:HostBackedFileMMaps] Tried to create host backed "
-                 "file mmap with offset greater than file size."
-              << std::endl;
-    std::exit(1);
-  }
-  if (len <= 0) {
-    std::cerr << "[SimEng:HostBackedFileMMaps] Cannot create host backed file "
-                 "mmap with size 0 for file "
-                 "descriptor: "
-              << fd << std::endl;
-    std::exit(1);
-  }
 
-  // An empty file - return anonymous-like VMA with no file
-  // data, and no host mapping to clean up.
-  // TODO: Linux would give SIGBUS on read access to an empty file mmap.
-  if (fstatFileSize == 0)
-    return HostFileMMap(fd, nullptr, nullptr, 0, 0, offset);
+using namespace linux_errno;
+
+int64_t HostBackedFileMMaps::mapfd(int fd, size_t len, off_t offset,
+                                   HostFileMMap& out) {
+  if (offset & (PAGE_SIZE - 1) || len == 0) return -LINUX_EINVAL;
+  struct stat statbuf;
+  if (fstat(fd, &statbuf) < 0) return -LINUX_EBADF;
+  // Pipes, sockets, ttys, etc. cannot be mapped
+  if (!S_ISREG(statbuf.st_mode)) return -LINUX_ENODEV;
+
+  off_t fstatFileSize = statbuf.st_size;
+  // An empty file, or an offset at/after EOF - return an anonymous-like VMA
+  // with no file data and no host mapping to clean up.
+  // TODO: Linux would give SIGBUS on access to pages beyond EOF.
+  if (offset >= fstatFileSize) {
+    out = HostFileMMap(fd, nullptr, nullptr, 0, 0, offset);
+    return 0;
+  }
 
   uint64_t fileSize = static_cast<uint64_t>(fstatFileSize);
 
   // Always pass offset 0 as it must be aligned to host page size, which can
   // differ (i.e. MacOS has page size of 16KiB).
-  uint64_t effFileMapLen = fileSize > len ? len : fileSize;
-  if (effFileMapLen > (fileSize - offset))
-    effFileMapLen = fileSize - offset;
+  uint64_t effFileMapLen = std::min<uint64_t>(len, fileSize - offset);
 
-  void* filemmap = mmap(NULL, fstatFileSize, PROT_READ, MAP_PRIVATE, fd, 0);
-  if (filemmap == MAP_FAILED) {
-    std::cerr << "[SimEng:HostBackedFileMMaps] Host mmap failed for file "
-                 "descriptor: "
-              << fd << std::endl;
-    std::exit(1);
-  }
+  void* filemmap = mmap(NULL, fileSize, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (filemmap == MAP_FAILED) return -hostToLinuxErrno(errno);
 
-  // Add offset to pointer manually
-  char* offsettedPtr = (char*)filemmap + offset;
-  void* newPtr = (void*)offsettedPtr;
-  HostFileMMap hfmm =
-      HostFileMMap(fd, filemmap, newPtr, fstatFileSize, effFileMapLen, offset);
-  hostVec_.push_back(hfmm);
-  return hfmm;
+  void* newPtr = static_cast<char*>(filemmap) + offset;
+  out = HostFileMMap(fd, filemmap, newPtr, fileSize, effFileMapLen, offset);
+  hostVec_.push_back(out);
+  return 0;
 }
 
 HostBackedFileMMaps::~HostBackedFileMMaps() {

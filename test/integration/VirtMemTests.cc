@@ -1,3 +1,6 @@
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <memory>
 
 #include "gtest/gtest.h"
@@ -551,6 +554,22 @@ TEST_F(VirtMemTest, MmapArgumentErrors) {
   // MAP_ANONYMOUS ignores the fd, even one that isn't open
   EXPECT_GT(handler->mmap(0, PAGE_SIZE, 3, anon, 5, 0), 0);
   EXPECT_EQ(vmaRanges().size(), before.size() + 1);
+}
+
+// Guest fd 0 is the host's stdin, which can't be mapped unless it is a
+// regular file (a tty, pipe or /dev/null gives -ENODEV, as on Linux)
+TEST_F(VirtMemTest, MmapNonRegularFile) {
+  struct ::stat st;
+  if (fstat(STDIN_FILENO, &st) == 0 && S_ISREG(st.st_mode))
+    GTEST_SKIP() << "Host stdin is a regular file";
+
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto* handler = os_->getSyscallHandler().get();
+  const auto before = vmaRanges();
+
+  EXPECT_EQ(handler->mmap(0, PAGE_SIZE, 3, SIMENG_MAP_PRIVATE, 0, 0),
+            -LINUX_ENODEV);
+  EXPECT_EQ(vmaRanges(), before);
 }
 
 }  // namespace

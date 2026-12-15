@@ -114,8 +114,9 @@ class HostBackedFileMMaps {
 
   ~HostBackedFileMMaps();
 
-  /** Method used to a mmap a host fd. */
-  HostFileMMap mapfd(int fd, size_t len, off_t offset);
+  /** Mmap a host fd into `out`. Returns 0 on success or a negative Linux
+   * errno. */
+  int64_t mapfd(int fd, size_t len, off_t offset, HostFileMMap& out);
 
  private:
   /** Vector of all host file mappings. */

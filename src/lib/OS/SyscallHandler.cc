@@ -1640,7 +1640,8 @@ int64_t SyscallHandler::mmap(uint64_t addr, size_t length, int prot, int flags,
   if (!(flags & SIMENG_MAP_ANONYMOUS)) {
     auto entry = process->fdArray_->getFDEntry(fd);
     if (!entry.isValid()) return -LINUX_EBADF;
-    hostfile = OS_->hfmmap_->mapfd(entry.getFd(), length, offset);
+    int64_t err = OS_->hfmmap_->mapfd(entry.getFd(), length, offset, hostfile);
+    if (err < 0) return err;
   }
   return process->getMemRegion()->mmapRegion(addr, length, prot, flags,
                                              hostfile);

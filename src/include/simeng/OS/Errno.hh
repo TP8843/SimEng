@@ -20,6 +20,7 @@ static constexpr int64_t LINUX_EAGAIN = 11;
 static constexpr int64_t LINUX_ENOMEM = 12;
 static constexpr int64_t LINUX_EFAULT = 14;
 static constexpr int64_t LINUX_EEXIST = 17;
+static constexpr int64_t LINUX_ENODEV = 19;
 static constexpr int64_t LINUX_EINVAL = 22;
 static constexpr int64_t LINUX_EMFILE = 24;
 static constexpr int64_t LINUX_ENOTTY = 25;
