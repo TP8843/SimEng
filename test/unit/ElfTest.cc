@@ -1,8 +1,9 @@
-#include <cstring>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 
+#include "ConfigInit.hh"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "simeng/Elf.hh"
@@ -15,6 +16,10 @@ namespace simeng {
  * TODO: Add tests for dynamically linked executables. */
 class ElfTest : public testing::Test {
  protected:
+  // Elf checks the binary against the configured ISA, so set it here rather
+  // than relying on the config an earlier test left behind
+  ConfigInit configInit = ConfigInit(config::ISA::AArch64, "");
+
   const std::string knownElfFilePath =
       SIMENG_SOURCE_DIR "/test/unit/data/stream-aarch64.elf";
 

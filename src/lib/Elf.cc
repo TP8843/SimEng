@@ -165,6 +165,17 @@ std::shared_ptr<Elf_Binary> Elf::parseElfBinary(std::string fpath) {
     std::exit(1);
   }
 
+  // The binary must match the simulated ISA, or its code will be invalid
+  uint16_t expected = config::SimInfo::getISA() == config::ISA::AArch64
+                          ? static_cast<uint16_t>(SupportedArchs::EM_AARCH64)
+                          : static_cast<uint16_t>(SupportedArchs::EM_RISCV);
+  if (ehdr.e_machine != expected) {
+    std::cerr << "[SimEng:Elf] Elf file at path: " << fpath << " is "
+              << itr->second << " but the configured ISA is "
+              << config::SimInfo::getISAString() << std::endl;
+    std::exit(1);
+  }
+
   auto phdrs = parseElfPhdrs(file, ehdr);
   file.close();
   return std::shared_ptr<Elf_Binary>(new Elf_Binary{ehdr, phdrs});
@@ -189,9 +200,9 @@ Elf::Elf(std::string path) {
     // Check similarity in architecture of Elf executable and the interpreter
     if (interpreter_->elf_header.e_machine !=
         executable_->elf_header.e_machine) {
-      std::cout << "[SimEng:Elf] Architecture of Elf executable at pathname: "
+      std::cerr << "[SimEng:Elf] Architecture of Elf executable at pathname: "
                 << path << " and interpreter at path: " << interpreterPath_
-                << "don't match." << std::endl;
+                << " don't match." << std::endl;
       std::exit(1);
     }
   }

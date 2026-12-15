@@ -345,4 +345,13 @@ TEST_F(ProcessTest, StackTooSmallExits) {
               ::testing::ExitedWithCode(1), "exceeds Stack-Size");
 }
 
+TEST_F(ProcessTest, ElfIsaMismatchExits) {
+  std::string mismatchedPath =
+      SIMENG_SOURCE_DIR "/test/unit/data/stream-aarch64.elf";
+
+  initConfig(4194304, 10000, simeng::config::ISA::RV64);
+  EXPECT_EXIT(makeOS(mismatchedPath), ::testing::ExitedWithCode(1),
+              "is AArch64 but the configured ISA is");
+}
+
 }  // namespace
