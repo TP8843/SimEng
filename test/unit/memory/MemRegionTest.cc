@@ -8,11 +8,13 @@
 
 #include "gtest/gtest.h"
 #include "simeng/OS/Constants.hh"
+#include "simeng/OS/Errno.hh"
 #include "simeng/OS/MemRegion.hh"
 #include "simeng/OS/Vma.hh"
 
 using namespace simeng::OS;
 using namespace simeng::OS::syscalls::mmap::flags;
+using namespace linux_errno;
 
 namespace {
 class MemRegionTest : public testing::Test {
@@ -470,7 +472,7 @@ TEST_F(MemRegionTest, MmapFixedFailsBeyondStackTop) {
                                           PROT_READ | PROT_WRITE,
                                           SIMENG_MAP_FIXED, HostFileMMap());
 
-  EXPECT_EQ(retAddr, -1);
+  EXPECT_EQ(retAddr, -LINUX_ENOMEM);
 
   EXPECT_EQ(memRegion_.getVMASize(), 0);
 }
@@ -547,7 +549,7 @@ TEST_F(MemRegionTest, MmapFixedIntegerOverflow) {
   int64_t ret = memRegion_.mmapRegion(0xffffffffffff0000ull, PAGE_SIZE * 2,
                                       PROT_READ | PROT_WRITE, SIMENG_MAP_FIXED,
                                       HostFileMMap());
-  EXPECT_LT(ret, 0);
+  EXPECT_EQ(ret, -LINUX_ENOMEM);
   EXPECT_EQ(memRegion_.getVMASize(), 0);
 
   std::string str = testing::internal::GetCapturedStderr();
@@ -588,11 +590,11 @@ TEST_F(MemRegionTest, MmapRegionFullLeavesListUnchanged) {
 
   expectVmaList(full);
 
-  // Mmap region now full. This should fail and return 0
+  // Mmap region now full. This should fail and return -LINUX_ENOMEM
   int64_t retAddr =
       memRegion_.mmapRegion(0, PAGE_SIZE * 2, PROT_READ | PROT_WRITE,
                             SIMENG_MAP_PRIVATE, HostFileMMap());
-  EXPECT_EQ(retAddr, 0);
+  EXPECT_EQ(retAddr, -LINUX_ENOMEM);
   EXPECT_EQ(memRegion_.getVMASize(), 3);
   expectVmaList(full);
 }
@@ -602,7 +604,7 @@ TEST_F(MemRegionTest, MmapRegionWithLength0) {
 
   int64_t retAddr = memRegion_.mmapRegion(0, 0, PROT_READ | PROT_WRITE,
                                           SIMENG_MAP_PRIVATE, HostFileMMap());
-  EXPECT_EQ(retAddr, -1);
+  EXPECT_EQ(retAddr, -LINUX_EINVAL);
   EXPECT_EQ(memRegion_.getVMASize(), 0);
 }
 
@@ -757,7 +759,8 @@ TEST_F(MemRegionTest, UnmapUnalignedDoesNotCallRemovePageTableMapping) {
   ASSERT_EQ(ptRemovals_.size(), 0);
 
   // Invalid call should not call removePTMapping_
-  EXPECT_LT(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE - 2, PAGE_SIZE), 0);
+  EXPECT_EQ(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE - 2, PAGE_SIZE),
+            -LINUX_EINVAL);
   ASSERT_EQ(ptRemovals_.size(), 0);
 }
 
@@ -950,7 +953,7 @@ TEST_F(MemRegionTest, UnmapLength0) {
 
   // Should refuse a length 0 unmap
   ASSERT_EQ(map(PAGE_SIZE * 3), mmap_base_ - PAGE_SIZE * 3);
-  EXPECT_EQ(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE, 0), -1);
+  EXPECT_EQ(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE, 0), -LINUX_EINVAL);
   ASSERT_EQ(ptRemovals_.size(), 0);
 }
 
@@ -959,7 +962,9 @@ TEST_F(MemRegionTest, UnmapIntegerOverflow) {
 
   // Should refuse an unmap that overflows the address space
   ASSERT_EQ(map(PAGE_SIZE * 3), mmap_base_ - PAGE_SIZE * 3);
-  EXPECT_EQ(memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE, UINT64_MAX - PAGE_SIZE), -1);
+  EXPECT_EQ(
+      memRegion_.unmapRegion(mmap_base_ - PAGE_SIZE, UINT64_MAX - PAGE_SIZE),
+      -LINUX_EINVAL);
   ASSERT_EQ(ptRemovals_.size(), 0);
 }
 

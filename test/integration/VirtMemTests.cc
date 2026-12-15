@@ -1,6 +1,8 @@
 #include <memory>
+
 #include "gtest/gtest.h"
 #include "simeng/OS/Constants.hh"
+#include "simeng/OS/Errno.hh"
 #include "simeng/OS/MemRegion.hh"
 #include "simeng/OS/Process.hh"
 #include "simeng/OS/SimOS.hh"
@@ -9,6 +11,7 @@
 
 using namespace simeng::OS;
 using namespace syscalls::mmap::flags;
+using namespace linux_errno;
 
 namespace {
 class VirtMemTest : public ::testing::Test {
@@ -58,7 +61,8 @@ TEST_F(VirtMemTest, MmapSysCallNoAddressNoFile) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retVal = os_->getSyscallHandler()->mmap(0, 4096, 0, 0, -1, 0);
+  int64_t retVal = os_->getSyscallHandler()->mmap(
+      0, 4096, 0, SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0);
   ASSERT_GT(retVal, 0);
   ASSERT_EQ(process_->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -77,7 +81,8 @@ TEST_F(VirtMemTest, MmapSysCallNoAddressPageFault) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retVal = os_->getSyscallHandler()->mmap(0, 4096, 0, 0, -1, 0);
+  int64_t retVal = os_->getSyscallHandler()->mmap(
+      0, 4096, 0, SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0);
   ASSERT_NE(retVal, 0);
   ASSERT_EQ(process_->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -110,8 +115,9 @@ TEST_F(VirtMemTest, MmapSysCallOnAddressAndPageFault) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retVal =
-      os_->getSyscallHandler()->mmap(mmapStart - 4 * PAGE_SIZE, 4096, 0, 0, -1, 0);
+  int64_t retVal = os_->getSyscallHandler()->mmap(
+      mmapStart - 4 * PAGE_SIZE, 4096, 0,
+      SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0);
   ASSERT_GT(retVal, 0);
   ASSERT_EQ(process_->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -143,8 +149,8 @@ TEST_F(VirtMemTest, UnmapSyscall) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retAddr =
-      os_->getSyscallHandler()->mmap(mmapStart, 4096, 0, 0, -1, 0);
+  int64_t retAddr = os_->getSyscallHandler()->mmap(
+      mmapStart, 4096, 0, SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0);
   ASSERT_NE(retAddr, 0);
   ASSERT_EQ(os_->getProcess(1)->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -192,8 +198,8 @@ TEST_F(VirtMemTest, MmapSyscallWithFileNoOffset) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retVal = os_->getSyscallHandler()->mmap(mmapStart, 21, 0, 0, fd,
-                                                    0);
+  int64_t retVal = os_->getSyscallHandler()->mmap(mmapStart, 21, 0,
+                                                  SIMENG_MAP_PRIVATE, fd, 0);
   ASSERT_NE(retVal, 0);
   ASSERT_EQ(process_->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -236,8 +242,8 @@ TEST_F(VirtMemTest, MmapSyscallWithFileAndOffset) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retVal =
-      os_->getSyscallHandler()->mmap(mmapStart, 4096, 0, 0, fd, PAGE_SIZE);
+  int64_t retVal = os_->getSyscallHandler()->mmap(
+      mmapStart, 4096, 0, SIMENG_MAP_PRIVATE, fd, PAGE_SIZE);
   ASSERT_NE(retVal, 0);
   ASSERT_EQ(process_->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -278,8 +284,8 @@ TEST_F(VirtMemTest, MultiplePageFaultMmapSyscallWithFileAndOffset) {
   // Inject fake syscall into queue
   os_->getSyscallHandler()->receiveSyscall({});
 
-  int64_t retVal =
-      os_->getSyscallHandler()->mmap(mmapStart, PAGE_SIZE * 2, 0, 0, fd, 0);
+  int64_t retVal = os_->getSyscallHandler()->mmap(mmapStart, PAGE_SIZE * 2, 0,
+                                                  SIMENG_MAP_PRIVATE, fd, 0);
   ASSERT_NE(retVal, 0);
   ASSERT_EQ(process_->getMemRegion()->getVMASize(), baseVmaSize_ + 1);
 
@@ -353,15 +359,22 @@ TEST_F(VirtMemTest, MmapFixedAtZero) {
 
   // MAP_FIXED below mmap_min_addr is refused
   EXPECT_EQ(
-      os_->getSyscallHandler()->mmap(0, PAGE_SIZE, 0, SIMENG_MAP_FIXED, -1, 0),
-      -1);
-  EXPECT_EQ(os_->getSyscallHandler()->mmap(0x10, PAGE_SIZE, 0, SIMENG_MAP_FIXED,
-                                           -1, 0),
-            -1);
+      os_->getSyscallHandler()->mmap(
+          0, PAGE_SIZE, 0,
+          SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS | SIMENG_MAP_FIXED, -1, 0),
+      -LINUX_EPERM);
+  EXPECT_EQ(
+      os_->getSyscallHandler()->mmap(
+          0x10, PAGE_SIZE, 0,
+          SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS | SIMENG_MAP_FIXED, -1, 0),
+      -LINUX_EPERM);
   EXPECT_EQ(vmaRanges(), before);
 
   // Without MAP_FIXED, 0 means "no hint" and mapping goes elsewhere
-  EXPECT_GT(os_->getSyscallHandler()->mmap(0, PAGE_SIZE, 0, 0, -1, 0), 0);
+  EXPECT_GT(
+      os_->getSyscallHandler()->mmap(
+          0, PAGE_SIZE, 0, SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0),
+      0);
   EXPECT_EQ(process_->getMemRegion()->getVMASize(), before.size() + 1);
 }
 
@@ -371,27 +384,34 @@ TEST_F(VirtMemTest, MmapFullUnchanged) {
   const auto before = vmaRanges();
 
   // Larger than the whole mmap area
-  EXPECT_EQ(handler->mmap(0, 1ull << 48, 3, SIMENG_MAP_PRIVATE, -1, 0),
-            -ENOMEM);
+  EXPECT_EQ(handler->mmap(0, 1ull << 48, 3,
+                          SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0),
+            -LINUX_ENOMEM);
   EXPECT_EQ(vmaRanges(), before);
 
   // Length wraps to 0 when page-aligned
-  EXPECT_EQ(handler->mmap(0, UINT64_MAX, 3, SIMENG_MAP_PRIVATE, -1, 0),
-            -ENOMEM);
+  EXPECT_EQ(handler->mmap(0, UINT64_MAX, 3,
+                          SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0),
+            -LINUX_ENOMEM);
   EXPECT_EQ(vmaRanges(), before);
 
-  // Zero length (TODO: Should be -EINVAL)
-  EXPECT_EQ(handler->mmap(0, 0, 3, SIMENG_MAP_PRIVATE, -1, 0), -ENOMEM);
+  // Zero length
+  EXPECT_EQ(
+      handler->mmap(0, 0, 3, SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0),
+      -LINUX_EINVAL);
   EXPECT_EQ(vmaRanges(), before);
 
   // MAP_FIXED range running past 2^64
-  EXPECT_EQ(handler->mmap(0xFFFFFFFFFFFF0000, 2 * PAGE_SIZE, 3,
-                          SIMENG_MAP_PRIVATE | SIMENG_MAP_FIXED, -1, 0),
-            -ENOMEM);
+  EXPECT_EQ(
+      handler->mmap(
+          0xFFFFFFFFFFFF0000, 2 * PAGE_SIZE, 3,
+          SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS | SIMENG_MAP_FIXED, -1, 0),
+      -LINUX_ENOMEM);
   EXPECT_EQ(vmaRanges(), before);
 
   // The region still works afterwards
-  int64_t ret = handler->mmap(0, PAGE_SIZE, 3, SIMENG_MAP_PRIVATE, -1, 0);
+  int64_t ret = handler->mmap(0, PAGE_SIZE, 3,
+                              SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0);
   EXPECT_GT(ret, 0);
   EXPECT_EQ(vmaRanges().size(), before.size() + 1);
 }
@@ -401,20 +421,21 @@ TEST_F(VirtMemTest, MunmapInvalidLength) {
   auto* handler = os_->getSyscallHandler().get();
 
   // A two-page mapping for the bad calls to split or overlap
-  int64_t addr = handler->mmap(0, 2 * PAGE_SIZE, 3, SIMENG_MAP_PRIVATE, -1, 0);
+  int64_t addr = handler->mmap(
+      0, 2 * PAGE_SIZE, 3, SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS, -1, 0);
   ASSERT_GT(addr, 0);
   const auto before = vmaRanges();
 
-  EXPECT_EQ(handler->munmap(addr, 0), -1);
+  EXPECT_EQ(handler->munmap(addr, 0), -LINUX_EINVAL);
   EXPECT_EQ(vmaRanges(), before);
 
-  EXPECT_EQ(handler->munmap(addr, UINT64_MAX - PAGE_SIZE), -1);
+  EXPECT_EQ(handler->munmap(addr, UINT64_MAX - PAGE_SIZE), -LINUX_EINVAL);
   EXPECT_EQ(vmaRanges(), before);
 
-  EXPECT_EQ(handler->munmap(addr, 1ull << 48), -1);
+  EXPECT_EQ(handler->munmap(addr, 1ull << 48), -LINUX_EINVAL);
   EXPECT_EQ(vmaRanges(), before);
 
-  EXPECT_EQ(handler->munmap(addr + 1, PAGE_SIZE), -1);
+  EXPECT_EQ(handler->munmap(addr + 1, PAGE_SIZE), -LINUX_EINVAL);
   EXPECT_EQ(vmaRanges(), before);
 
   // A valid unmap still works
@@ -477,9 +498,11 @@ TEST_F(VirtMemTest, MmapFixedOverStack) {
 
   // Map two pages over the lower part of the stack
   const uint64_t fixedAddr = stackBottom + 4 * PAGE_SIZE;
-  EXPECT_EQ(handler->mmap(fixedAddr, 2 * PAGE_SIZE, 3,
-                          SIMENG_MAP_PRIVATE | SIMENG_MAP_FIXED, -1, 0),
-            fixedAddr);
+  EXPECT_EQ(
+      handler->mmap(
+          fixedAddr, 2 * PAGE_SIZE, 3,
+          SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS | SIMENG_MAP_FIXED, -1, 0),
+      fixedAddr);
 
   // The stack VMA is split around the new mapping
   auto ranges = vmaRanges();
@@ -507,6 +530,27 @@ TEST_F(VirtMemTest, MmapFixedOverStack) {
   // The initial stack is untouched
   EXPECT_EQ(process_->translate(sp), spPaddr);
   EXPECT_EQ(memory_->getUntimedData(spPaddr, 64), spData);
+}
+
+TEST_F(VirtMemTest, MmapArgumentErrors) {
+  os_->getSyscallHandler()->receiveSyscall({});
+  auto* handler = os_->getSyscallHandler().get();
+  const auto before = vmaRanges();
+  const int anon = SIMENG_MAP_PRIVATE | SIMENG_MAP_ANONYMOUS;
+
+  // Neither MAP_SHARED nor MAP_PRIVATE
+  EXPECT_EQ(handler->mmap(0, PAGE_SIZE, 3, SIMENG_MAP_ANONYMOUS, -1, 0),
+            -LINUX_EINVAL);
+  // Offset not page-aligned
+  EXPECT_EQ(handler->mmap(0, PAGE_SIZE, 3, anon, -1, 4096), -LINUX_EINVAL);
+  // Not anonymous, so the fd must be valid
+  EXPECT_EQ(handler->mmap(0, PAGE_SIZE, 3, SIMENG_MAP_PRIVATE, -1, 0),
+            -LINUX_EBADF);
+  EXPECT_EQ(vmaRanges(), before);
+
+  // MAP_ANONYMOUS ignores the fd, even one that isn't open
+  EXPECT_GT(handler->mmap(0, PAGE_SIZE, 3, anon, 5, 0), 0);
+  EXPECT_EQ(vmaRanges().size(), before.size() + 1);
 }
 
 }  // namespace

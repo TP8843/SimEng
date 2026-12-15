@@ -61,6 +61,9 @@ static constexpr int SIMENG_MAP_PRIVATE = 0x02;
 /** Interpret addr directly */
 static constexpr int SIMENG_MAP_FIXED = 0x10;
 
+/** The mapping isn't backed by a file; the fd argument is ignored. */
+static constexpr int SIMENG_MAP_ANONYMOUS = 0x20;
+
 }  // namespace flags
 }  // namespace mmap
 

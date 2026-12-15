@@ -9,9 +9,11 @@
 #include <string>
 
 #include "RISCVRegressionTest.hh"
+#include "simeng/OS/Errno.hh"
 
 namespace {
 
+using namespace simeng::OS::linux_errno;
 using Syscall = RISCVRegressionTest;
 
 /** The maximum size of a filesystem path. */
@@ -1982,7 +1984,7 @@ TEST_P(Syscall, munmap) {
   pageSize = process_->getPageSize();
   EXPECT_EQ(getGeneralRegister<int64_t>(5), mmapStart - pageSize + 1024);
   EXPECT_EQ(getGeneralRegister<int64_t>(6), 0);
-  EXPECT_EQ(getGeneralRegister<int64_t>(7), -1);
+  EXPECT_EQ(getGeneralRegister<int64_t>(7), -LINUX_EINVAL);
 }
 
 TEST_P(Syscall, mmap) {

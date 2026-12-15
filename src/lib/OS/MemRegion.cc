@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "simeng/OS/Constants.hh"
+#include "simeng/OS/Errno.hh"
 #include "simeng/OS/Vma.hh"
 #include "simeng/util/Math.hh"
 #include "simeng/util/Optimisations.hh"
@@ -19,6 +20,7 @@ namespace simeng {
 namespace OS {
 
 using namespace syscalls::mmap::flags;
+using namespace linux_errno;
 
 MemRegion::MemRegion(RemovePageTableMappingFn fn) : removePTMapping_(fn) {}
 
@@ -357,8 +359,11 @@ int64_t MemRegion::removeVma(uint64_t addr, uint64_t length) {
 
 int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
                               int flags, HostFileMMap hfmmap) {
-  // Always use pageSize aligned sizes.
+  // As Linux: a zero length is invalid; one that overflows when page-aligned
+  // or exceeds the address space can't be mapped
+  if (length == 0) return -LINUX_EINVAL;
   uint64_t size = upAlign(length, PAGE_SIZE);
+  if (size == 0 || size > addressSpaceSize_) return -LINUX_ENOMEM;
 
   uint64_t fixed = flags & syscalls::mmap::flags::SIMENG_MAP_FIXED;
 
@@ -369,14 +374,14 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
       std::cerr << "[SimEng:MemRegion] Addr argument specified with MAP_FIXED "
                    "flag to the mmap call is not page aligned."
                 << std::endl;
-      return -1;
+      return -LINUX_EINVAL;
     }
     if (size > addressSpaceSize_ || startAddr > addressSpaceSize_ - size) {
       std::cerr << "[SimEng:MemRegion] Addr and length argument specified with "
                    "MAP_FIXED flag to the mmap call exceeds virtual address "
                    "space size available to the process."
                 << std::endl;
-      return -1;
+      return -LINUX_ENOMEM;
     }
 
     // Always unmap when using MAP_FIXED
@@ -384,6 +389,8 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
 
     VMA vma = VMA(prot, flags, size, hfmmap);
     uint64_t retAddr = addVmaExactlyAtAddr(vma, startAddr);
+    // Can't fail once the range has been unmapped
+    if (retAddr == static_cast<uint64_t>(-1)) return -LINUX_ENOMEM;
     return retAddr;
   }
 
@@ -392,9 +399,7 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
   startAddr = upAlign(startAddr, PAGE_SIZE);
 
   // Check that size is valid
-  if (size == 0 || size > mmapBase_ - mmapEnd_) {
-    return -1;
-  }
+  if (size > mmapBase_ - mmapEnd_) return -LINUX_ENOMEM;
 
   VMA vma = VMA(prot, flags, size, hfmmap);
   // Check if provided hint address exists in VMA region or overlaps with heap
@@ -411,6 +416,8 @@ int64_t MemRegion::mmapRegion(uint64_t startAddr, uint64_t length, int prot,
   // If no hint was provided, or the hint cannot be used,
   // add the VMA at the next available address.
   uint64_t retAddr = addVma(vma, 0);
+  // addVma returns 0 when no gap is large enough
+  if (retAddr == 0) return -LINUX_ENOMEM;
   return retAddr;
 }
 
@@ -419,13 +426,13 @@ int64_t MemRegion::unmapRegion(uint64_t addr, uint64_t length) {
     std::cerr << "[SimEng:MemRegion] Addr provided to unmapRegion not page "
                  "size aligned."
               << std::endl;
-    return -1;
+    return -LINUX_EINVAL;
   }
 
   // Reject empty ranges and ranges past the end of the address space
   if (length == 0 || length > addressSpaceSize_ ||
       addr > addressSpaceSize_ - length) {
-    return -1;
+    return -LINUX_EINVAL;
   }
 
   uint64_t size = upAlign(length, PAGE_SIZE);

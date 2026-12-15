@@ -11,9 +11,11 @@
 #include <vector>
 
 #include "AArch64RegressionTest.hh"
+#include "simeng/OS/Errno.hh"
 
 namespace {
 
+using namespace simeng::OS::linux_errno;
 using Syscall = AArch64RegressionTest;
 
 /** The maximum size of a filesystem path. */
@@ -1933,7 +1935,7 @@ TEST_P(Syscall, munmap) {
   pageSize = process_->getPageSize();
   EXPECT_EQ(getGeneralRegister<int64_t>(9), mmapStart - pageSize + 1024);
   EXPECT_EQ(getGeneralRegister<int64_t>(10), 0);
-  EXPECT_EQ(getGeneralRegister<int64_t>(11), -1);
+  EXPECT_EQ(getGeneralRegister<int64_t>(11), -LINUX_EINVAL);
 }
 
 TEST_P(Syscall, mmap) {

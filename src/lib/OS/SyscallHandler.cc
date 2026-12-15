@@ -1616,41 +1616,34 @@ int64_t SyscallHandler::clone(uint64_t flags, uint64_t stackPtr,
 
 int64_t SyscallHandler::mmap(uint64_t addr, size_t length, int prot, int flags,
                              int fd, off_t offset) {
+  using namespace syscalls::mmap::flags;
+  // As Linux: exactly one of MAP_SHARED/MAP_PRIVATE, a non-zero length and a
+  // page-aligned offset
+  int type = flags & (SIMENG_MAP_SHARED | SIMENG_MAP_PRIVATE);
+  if (type != SIMENG_MAP_SHARED && type != SIMENG_MAP_PRIVATE)
+    return -LINUX_EINVAL;
+  if (length == 0 || (offset & (PAGE_SIZE - 1))) return -LINUX_EINVAL;
+
   // Bound on mmap_min_addr when attempting to map at a fixed address
-  if ((flags & syscalls::mmap::flags::SIMENG_MAP_FIXED) && addr < PAGE_SIZE) {
+  if ((flags & SIMENG_MAP_FIXED) && addr < PAGE_SIZE) {
     std::cerr << "[SimEng:SyscallHandler:" << currentInfo_.threadId
               << "] Start address given to mmap is less than mmap_min_addr: "
               << addr << std::endl;
-    return -1;
+    return -LINUX_EPERM;
   }
 
   auto process = OS_->getProcess(currentInfo_.threadId);
   HostFileMMap hostfile;
 
-  if (fd > 0) {
+  // A file mapping unless MAP_ANONYMOUS is given, in which case the fd is
+  // ignored (as Linux; anonymous mappings conventionally pass -1)
+  if (!(flags & SIMENG_MAP_ANONYMOUS)) {
     auto entry = process->fdArray_->getFDEntry(fd);
-    if (!entry.isValid()) {
-      std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
-                << "] Invalid virtual file descriptor "
-                   "given to mmap"
-                << std::endl;
-      return -1;
-    }
+    if (!entry.isValid()) return -LINUX_EBADF;
     hostfile = OS_->hfmmap_->mapfd(entry.getFd(), length, offset);
   }
-  int64_t ret =
-      process->getMemRegion()->mmapRegion(addr, length, prot, flags, hostfile);
-
-  // Check that the address return is not <= 0
-  // If it is, then the request was not fulfilled
-  if (ret <= 0) {
-    std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
-              << "] No memory available for mmap request" << std::endl;
-    // Return ENOMEM
-    return -LINUX_ENOMEM;
-  }
-
-  return ret;
+  return process->getMemRegion()->mmapRegion(addr, length, prot, flags,
+                                             hostfile);
 }
 
 int64_t SyscallHandler::openat(int64_t dfd, const std::string& filename,
