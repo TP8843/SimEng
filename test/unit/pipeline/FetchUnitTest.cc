@@ -1,7 +1,8 @@
+#include "../ConfigInit.hh"
 #include "../MockArchitecture.hh"
 #include "../MockBranchPredictor.hh"
 #include "../MockInstruction.hh"
-#include "../MockMemoryInterface.hh"
+#include "../MockMMU.hh"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "simeng/Instruction.hh"
@@ -33,12 +34,16 @@ class PipelineFetchUnitTest
         isa(),
         fetchBuffer({{0, 16}, 0, 0}),
         completedReads(&fetchBuffer, 1),
-        fetchUnit(output, memory, 1024, 0, blockSize, isa, predictor),
+        fetchUnit(output, mmuPtr, blockSize, isa, predictor),
         uop(new MockInstruction),
         uopPtr(uop),
         uop2(new MockInstruction),
-        uopPtr2(uop2) {
+        uopPtr2(uop2),
+        faultUop(new MockInstruction),
+        faultMacroOp({std::shared_ptr<Instruction>(faultUop)}) {
     uopPtr->setInstructionAddress(0);
+    fetchUnit.setProgramByteLength(1024);
+    fetchUnit.updatePC(0);
   }
 
  protected:
@@ -47,8 +52,12 @@ class PipelineFetchUnitTest
   // TODO make this parameterisable and update all tests accordingly
   const uint8_t blockSize = 16;
 
+  // The MMU base class reads the config, so it must be initialised first
+  ConfigInit configInit = ConfigInit(config::ISA::AArch64, "");
+
   PipelineBuffer<MacroOp> output;
-  MockMemoryInterface memory;
+  std::shared_ptr<MockMMU> mmuPtr = std::make_shared<MockMMU>();
+  MockMMU& mmu = *mmuPtr;
   MockArchitecture isa;
   MockBranchPredictor predictor;
 
@@ -61,6 +70,10 @@ class PipelineFetchUnitTest
   std::shared_ptr<Instruction> uopPtr;
   MockInstruction* uop2;
   std::shared_ptr<Instruction> uopPtr2;
+
+  /** The macro-op the mock ISA hands back for a fetch fault. */
+  MockInstruction* faultUop;
+  MacroOp faultMacroOp;
 };
 
 // Tests that ticking a fetch unit attempts to predecode from the correct
@@ -68,7 +81,7 @@ class PipelineFetchUnitTest
 TEST_P(PipelineFetchUnitTest, Tick) {
   MacroOp macroOp = {uopPtr};
 
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(completedReads));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
 
   ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
 
@@ -105,7 +118,7 @@ TEST_P(PipelineFetchUnitTest, FetchUnaligned) {
   MacroOp mOp = {uopPtr};
   ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
   ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(completedReads));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
 
   // Min instruction size needs to be more than 1 to set PC correctly for this
   // test
@@ -117,19 +130,19 @@ TEST_P(PipelineFetchUnitTest, FetchUnaligned) {
   fetchUnit.tick();
 
   // Expect a block starting at address 16 to be requested when we fetch again
-  EXPECT_CALL(memory,
-              requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
+  EXPECT_CALL(mmu,
+              requestInstrRead(Field(&memory::MemoryAccessTarget::vaddr, 16)))
       .Times(1);
   fetchUnit.requestFromPC();
 
   // Tick again, expecting that decoding will now resume
   memory::MemoryReadResult nextBlockValue = {{16, blockSize}, 0, 1};
   span<memory::MemoryReadResult> nextBlock = {&nextBlockValue, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
   ON_CALL(isa, predecode(_, _, _, _))
       .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(4);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(4);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(4);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(4);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(4);
@@ -139,7 +152,7 @@ TEST_P(PipelineFetchUnitTest, FetchUnaligned) {
     fetchUnit.tick();
   }
   // Tick a 5th time to ensure all buffered bytes have been used
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
@@ -156,7 +169,7 @@ TEST_P(PipelineFetchUnitTest, fetchAligned) {
 
   memory::MemoryAccessTarget target = {pc, blockSize};
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-  EXPECT_CALL(memory, requestRead(target, _)).Times(1);
+  EXPECT_CALL(mmu, requestInstrRead(target)).Times(1);
 
   // Request block from Memory
   fetchUnit.updatePC(pc);
@@ -166,11 +179,11 @@ TEST_P(PipelineFetchUnitTest, fetchAligned) {
   memory::MemoryReadResult memReadResult = {
       target, RegisterValue(0xFFFF, blockSize), 1};
   span<memory::MemoryReadResult> nextBlock = {&memReadResult, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
   ON_CALL(isa, predecode(_, _, _, _))
       .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(4);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(4);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(4);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(4);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(4);
@@ -180,8 +193,8 @@ TEST_P(PipelineFetchUnitTest, fetchAligned) {
     fetchUnit.tick();
   }
   // Tick a 5th time to ensure all buffered bytes have been used
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(0);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(0);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
@@ -207,18 +220,18 @@ TEST_P(PipelineFetchUnitTest, halted) {
   memory::MemoryAccessTarget target = {1008, blockSize};
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(0);
-  EXPECT_CALL(memory, requestRead(target, _)).Times(1);
+  EXPECT_CALL(mmu, requestInstrRead(target)).Times(1);
   fetchUnit.requestFromPC();
 
   MacroOp mOp = {uopPtr};
   memory::MemoryReadResult memReadResult = {
       target, RegisterValue(0xFFFF, blockSize), 1};
   span<memory::MemoryReadResult> nextBlock = {&memReadResult, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
   ON_CALL(isa, predecode(_, _, _, _))
       .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(4);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(4);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(4);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(4);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(4);
@@ -240,7 +253,7 @@ TEST_P(PipelineFetchUnitTest, fetchTakenBranchMidBlock) {
   memory::MemoryAccessTarget target = {pc, blockSize};
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(0);
-  EXPECT_CALL(memory, requestRead(target, _)).Times(1);
+  EXPECT_CALL(mmu, requestInstrRead(target)).Times(1);
 
   // Request block from memory
   fetchUnit.updatePC(pc);
@@ -250,13 +263,13 @@ TEST_P(PipelineFetchUnitTest, fetchTakenBranchMidBlock) {
   memory::MemoryReadResult memReadResult = {
       target, RegisterValue(0xFFFF, blockSize), 1};
   span<memory::MemoryReadResult> nextBlock = {&memReadResult, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
   ON_CALL(isa, predecode(_, _, _, _))
       .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
 
   // For first tick, process instruction as non-branch
-  EXPECT_CALL(memory, clearCompletedReads()).Times(1);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(1);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
@@ -265,8 +278,8 @@ TEST_P(PipelineFetchUnitTest, fetchTakenBranchMidBlock) {
 
   // For second tick, process a taken branch meaning rest of block is discarded
   // & a new memory block is requested
-  EXPECT_CALL(memory, getCompletedReads()).Times(0);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(0);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(1);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
@@ -280,8 +293,8 @@ TEST_P(PipelineFetchUnitTest, fetchTakenBranchMidBlock) {
   fetchUnit.tick();
 
   // Ensure on next tick, predecode is not called
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
-  EXPECT_CALL(memory, clearCompletedReads()).Times(0);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(0);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
@@ -292,7 +305,7 @@ TEST_P(PipelineFetchUnitTest, fetchTakenBranchMidBlock) {
   target = {pred.target, blockSize};
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(0);
-  EXPECT_CALL(memory, requestRead(target, _)).Times(1);
+  EXPECT_CALL(mmu, requestInstrRead(target)).Times(1);
   fetchUnit.requestFromPC();
 }
 
@@ -302,7 +315,7 @@ TEST_P(PipelineFetchUnitTest, supplyFromLoopBuffer) {
   memory::MemoryReadResult memReadResult = {
       {0x0, blockSize}, RegisterValue(0xFFFF, blockSize), 1};
   span<memory::MemoryReadResult> nextBlock = {&memReadResult, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
 
   ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
 
@@ -342,9 +355,9 @@ TEST_P(PipelineFetchUnitTest, supplyFromLoopBuffer) {
 
   // Whilst the Loop Buffer state is LoopBufferState::SUPPLYING, the request
   // read should never be called
-  EXPECT_CALL(memory, requestRead(_, _)).Times(0);
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(0);
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(0);
-  EXPECT_CALL(memory, getCompletedReads()).Times(0);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(0);
   fetchUnit.requestFromPC();
 
   // Empty output buffer and ensure the correct instructions are supplied from
@@ -366,9 +379,9 @@ TEST_P(PipelineFetchUnitTest, supplyFromLoopBuffer) {
   // memory
   fetchUnit.flushLoopBuffer();
   fetchUnit.updatePC(0x0);
-  EXPECT_CALL(memory, requestRead(_, _)).Times(AtLeast(1));
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(AtLeast(1));
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(AtLeast(1));
-  EXPECT_CALL(memory, getCompletedReads()).Times(AtLeast(1));
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(AtLeast(1));
   fetchUnit.requestFromPC();
   output.fill({});
   fetchUnit.tick();
@@ -394,7 +407,7 @@ TEST_P(PipelineFetchUnitTest, idleLoopBufferDueToNotTakenBoundary) {
   memory::MemoryReadResult memReadResultB = {
       {0x10, blockSize}, RegisterValue(0xFFFF, blockSize), 1};
   span<memory::MemoryReadResult> nextBlockB = {&memReadResultB, 1};
-  EXPECT_CALL(memory, getCompletedReads()).WillRepeatedly(Return(nextBlockA));
+  EXPECT_CALL(mmu, getCompletedInstrReads()).WillRepeatedly(Return(nextBlockA));
 
   ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
 
@@ -439,8 +452,8 @@ TEST_P(PipelineFetchUnitTest, idleLoopBufferDueToNotTakenBoundary) {
   // Set the expectation for the next block to be fetched after the Loop Buffer
   // state has been reset
   const memory::MemoryAccessTarget target = {0x10, blockSize};
-  EXPECT_CALL(memory, getCompletedReads()).WillRepeatedly(Return(nextBlockB));
-  EXPECT_CALL(memory, requestRead(target, _)).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).WillRepeatedly(Return(nextBlockB));
+  EXPECT_CALL(mmu, requestInstrRead(target)).Times(1);
 
   // Fetch the next block of instructions from memory
   fetchUnit.requestFromPC();
@@ -466,7 +479,7 @@ TEST_P(PipelineFetchUnitTest, idleLoopBufferDueToNotTakenBoundary) {
 TEST_P(PipelineFetchUnitTest, minSizeInstructionAtEndOfBuffer) {
   ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
   ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(completedReads));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
 
   // Buffer will contain valid min size instruction so predecode returns
   // min bytes read
@@ -477,7 +490,7 @@ TEST_P(PipelineFetchUnitTest, minSizeInstructionAtEndOfBuffer) {
   // Fetch the data, only min bytes will be copied to fetch buffer. Should allow
   // continuation to predecode
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
@@ -493,8 +506,8 @@ TEST_P(PipelineFetchUnitTest, minSizeInstructionAtEndOfBuffer) {
 
   // Expect a block starting at address 16 to be requested when we fetch again
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-  EXPECT_CALL(memory,
-              requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
+  EXPECT_CALL(mmu,
+              requestInstrRead(Field(&memory::MemoryAccessTarget::vaddr, 16)))
       .Times(1);
   fetchUnit.requestFromPC();
 
@@ -502,13 +515,13 @@ TEST_P(PipelineFetchUnitTest, minSizeInstructionAtEndOfBuffer) {
   MacroOp mOp2 = {uopPtr2};
   memory::MemoryReadResult nextBlockValue = {{16, blockSize}, 0, 1};
   span<memory::MemoryReadResult> nextBlock = {&nextBlockValue, 1};
-  ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
   ON_CALL(isa, predecode(_, _, _, _))
       .WillByDefault(DoAll(SetArgReferee<3>(mOp2), Return(insnMaxSizeBytes)));
 
   EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
   // Completed reads called again as more data is requested
-  EXPECT_CALL(memory, getCompletedReads()).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
   EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
   // Output of width 1 so only 1 call to predecode
   EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
@@ -533,7 +546,8 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesAtEndOfBuffer) {
         .WillByDefault(Return(insnMaxSizeBytes));
     ON_CALL(isa, getMinInstructionSize())
         .WillByDefault(Return(insnMinSizeBytes));
-    ON_CALL(memory, getCompletedReads()).WillByDefault(Return(completedReads));
+    ON_CALL(mmu, getCompletedInstrReads())
+        .WillByDefault(Return(completedReads));
 
     // Buffer will contain invalid min bytes so predecode returns 0 bytes read
     ON_CALL(isa, predecode(_, insnMinSizeBytes, 0x10 - insnMinSizeBytes, _))
@@ -545,7 +559,7 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesAtEndOfBuffer) {
     } else {
       EXPECT_CALL(isa, getMaxInstructionSize()).Times(2);
     }
-    EXPECT_CALL(memory, getCompletedReads()).Times(1);
+    EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
     EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
     EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
@@ -562,8 +576,8 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesAtEndOfBuffer) {
     // Expect that memory is requested even though there is data in the buffer
     // as bufferedBytes < maxInstructionSize
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-    EXPECT_CALL(memory,
-                requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
+    EXPECT_CALL(mmu,
+                requestInstrRead(Field(&memory::MemoryAccessTarget::vaddr, 16)))
         .Times(1);
     fetchUnit.requestFromPC();
 
@@ -571,12 +585,12 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesAtEndOfBuffer) {
     MacroOp mOp = {uopPtr};
     memory::MemoryReadResult nextBlockValue = {{16, blockSize}, 0, 1};
     span<memory::MemoryReadResult> nextBlock = {&nextBlockValue, 1};
-    ON_CALL(memory, getCompletedReads()).WillByDefault(Return(nextBlock));
+    ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
     ON_CALL(isa, predecode(_, _, _, _))
         .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(insnMaxSizeBytes)));
 
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-    EXPECT_CALL(memory, getCompletedReads()).Times(1);
+    EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
     EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
     EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
@@ -599,7 +613,8 @@ TEST_P(PipelineFetchUnitTest, validMinSizeReadsDontComplete) {
         .WillByDefault(Return(insnMaxSizeBytes));
     ON_CALL(isa, getMinInstructionSize())
         .WillByDefault(Return(insnMinSizeBytes));
-    ON_CALL(memory, getCompletedReads()).WillByDefault(Return(completedReads));
+    ON_CALL(mmu, getCompletedInstrReads())
+        .WillByDefault(Return(completedReads));
 
     // Buffer will contain valid max and min sized instruction, predecode
     // returns max bytes read on first tick
@@ -611,7 +626,7 @@ TEST_P(PipelineFetchUnitTest, validMinSizeReadsDontComplete) {
     // Fetch the data, only last max + min bytes from block. Should allow
     // continuation to predecode
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-    EXPECT_CALL(memory, getCompletedReads()).Times(1);
+    EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
     EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
     EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
@@ -629,8 +644,8 @@ TEST_P(PipelineFetchUnitTest, validMinSizeReadsDontComplete) {
     // Expect that memory is requested even though there is data in the buffer
     // as bufferedBytes < maxInstructionSize
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-    EXPECT_CALL(memory,
-                requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
+    EXPECT_CALL(mmu,
+                requestInstrRead(Field(&memory::MemoryAccessTarget::vaddr, 16)))
         .Times(1);
     fetchUnit.requestFromPC();
 
@@ -640,19 +655,19 @@ TEST_P(PipelineFetchUnitTest, validMinSizeReadsDontComplete) {
     // Memory doesn't complete reads in next cycle but buffered bytes should be
     // predecoded
     MacroOp mOp2 = {uopPtr2};
-    ON_CALL(memory, getCompletedReads())
+    ON_CALL(mmu, getCompletedInstrReads())
         .WillByDefault(Return(span<memory::MemoryReadResult>{nullptr, 0}));
     ON_CALL(isa, predecode(_, insnMinSizeBytes, 0x10 - insnMinSizeBytes, _))
         .WillByDefault(DoAll(SetArgReferee<3>(mOp2), Return(insnMinSizeBytes)));
 
     // Path through fetch as follows:
-    // More data required as bufferedBytes_ < maxInsnSize so getCompletedReads
-    // Doesn't complete so buffer doesn't get added to
+    // More data required as bufferedBytes_ < maxInsnSize so
+    // getCompletedInstrReads. Doesn't complete so buffer doesn't get added to.
     // Buffer still has some valid data so predecode should be called
 
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-    EXPECT_CALL(memory, getCompletedReads()).Times(1);
-    EXPECT_CALL(isa, getMinInstructionSize()).Times(2);
+    EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+    EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
     EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
     // Tick
@@ -675,7 +690,8 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesreadsDontComplete) {
         .WillByDefault(Return(insnMaxSizeBytes));
     ON_CALL(isa, getMinInstructionSize())
         .WillByDefault(Return(insnMinSizeBytes));
-    ON_CALL(memory, getCompletedReads()).WillByDefault(Return(completedReads));
+    ON_CALL(mmu, getCompletedInstrReads())
+        .WillByDefault(Return(completedReads));
 
     // Buffer will contain invalid min bytes so predecode returns 0 bytes read
     ON_CALL(isa, predecode(_, insnMinSizeBytes, 0x10 - insnMinSizeBytes, _))
@@ -687,7 +703,7 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesreadsDontComplete) {
     } else {
       EXPECT_CALL(isa, getMaxInstructionSize()).Times(2);
     }
-    EXPECT_CALL(memory, getCompletedReads()).Times(1);
+    EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
     EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
     EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
@@ -705,8 +721,8 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesreadsDontComplete) {
     // Expect that memory is requested even though there is data in the buffer
     // as bufferedBytes < maxInstructionSize
     EXPECT_CALL(isa, getMaxInstructionSize()).Times(1);
-    EXPECT_CALL(memory,
-                requestRead(Field(&memory::MemoryAccessTarget::vaddr, 16), _))
+    EXPECT_CALL(mmu,
+                requestInstrRead(Field(&memory::MemoryAccessTarget::vaddr, 16)))
         .Times(1);
     fetchUnit.requestFromPC();
 
@@ -715,7 +731,7 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesreadsDontComplete) {
 
     // Memory doesn't complete reads in next cycle but buffered bytes should
     // attempt to be predecoded
-    ON_CALL(memory, getCompletedReads())
+    ON_CALL(mmu, getCompletedInstrReads())
         .WillByDefault(Return(span<memory::MemoryReadResult>{nullptr, 0}));
     // Predecode still returns no bytes read
     ON_CALL(isa, predecode(_, insnMinSizeBytes, 0x10 - insnMinSizeBytes, _))
@@ -727,8 +743,8 @@ TEST_P(PipelineFetchUnitTest, invalidMinBytesreadsDontComplete) {
     } else {
       EXPECT_CALL(isa, getMaxInstructionSize()).Times(2);
     }
-    EXPECT_CALL(memory, getCompletedReads()).Times(1);
-    EXPECT_CALL(isa, getMinInstructionSize()).Times(2);
+    EXPECT_CALL(mmu, getCompletedInstrReads()).Times(1);
+    EXPECT_CALL(isa, getMinInstructionSize()).Times(1);
     EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
 
     // Tick
@@ -752,7 +768,7 @@ TEST_P(PipelineFetchUnitTest, branchesFetchedCountedIncorrectly) {
   memory::MemoryReadResult memReadResultB = {
       {0x10, blockSize}, RegisterValue(0xFFFF, blockSize), 1};
   span<memory::MemoryReadResult> nextBlockB = {&memReadResultB, 1};
-  EXPECT_CALL(memory, getCompletedReads()).WillRepeatedly(Return(nextBlockA));
+  EXPECT_CALL(mmu, getCompletedInstrReads()).WillRepeatedly(Return(nextBlockA));
 
   ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
 
@@ -793,8 +809,8 @@ TEST_P(PipelineFetchUnitTest, branchesFetchedCountedIncorrectly) {
   EXPECT_EQ(fetchUnit.getBranchFetchedCount(), 2);
 
   const memory::MemoryAccessTarget target = {0x10, blockSize};
-  EXPECT_CALL(memory, getCompletedReads()).WillRepeatedly(Return(nextBlockB));
-  EXPECT_CALL(memory, requestRead(target, _)).Times(1);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).WillRepeatedly(Return(nextBlockB));
+  EXPECT_CALL(mmu, requestInstrRead(target)).Times(1);
 
   // Fetch instructions from data block -- four branch instructions
   fetchUnit.requestFromPC();
@@ -805,6 +821,202 @@ TEST_P(PipelineFetchUnitTest, branchesFetchedCountedIncorrectly) {
   // Confirm that the correct number of fetched branches has been recorded by
   // the Fetch Unit
   EXPECT_EQ(fetchUnit.getBranchFetchedCount(), 6);
+}
+
+// Tests that a block which comes back without data, when nothing is buffered,
+// produces a fetch-fault macro-op for the current PC, and that fetch then does
+// nothing more until the PC is updated
+TEST_P(PipelineFetchUnitTest, fetchFaultNothingBuffered) {
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
+
+  const uint64_t pc = 16;
+  fetchUnit.updatePC(pc);
+
+  memory::MemoryReadResult faultResult = {{pc, blockSize}, RegisterValue(), 1};
+  span<memory::MemoryReadResult> faulted = {&faultResult, 1};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(faulted));
+
+  EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
+  EXPECT_CALL(isa, createFetchFaultMacroOp(pc, _))
+      .WillOnce(SetArgReferee<1>(faultMacroOp));
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], faultMacroOp);
+
+  // Once the fault has been sent, nothing is requested or fetched
+  output.fill({});
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(0);
+  EXPECT_CALL(mmu, getCompletedInstrReads()).Times(0);
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], MacroOp());
+  EXPECT_FALSE(fetchUnit.hasHalted());
+}
+
+// Tests that instructions already in the fetch buffer are output before the
+// fault for a following block, and that the fault is raised at the address
+// after them
+TEST_P(PipelineFetchUnitTest, fetchFaultAfterBufferedInstructions) {
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
+
+  // The end of block 0 holds a max-sized then a min-sized instruction
+  MacroOp mOp = {uopPtr};
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(insnMaxSizeBytes)));
+  MacroOp mOp2 = {uopPtr2};
+  ON_CALL(isa, predecode(_, insnMinSizeBytes, blockSize - insnMinSizeBytes, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp2), Return(insnMinSizeBytes)));
+
+  fetchUnit.updatePC(blockSize - (insnMaxSizeBytes + insnMinSizeBytes));
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], mOp);
+
+  // The next block faults
+  memory::MemoryReadResult faultResult = {
+      {blockSize, blockSize}, RegisterValue(), 1};
+  span<memory::MemoryReadResult> faulted = {&faultResult, 1};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(faulted));
+
+  // The buffered instruction is still output first
+  EXPECT_CALL(isa, createFetchFaultMacroOp(_, _)).Times(0);
+  output.fill({});
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], mOp2);
+
+  // Then the fault, at the start of the faulting block
+  EXPECT_CALL(isa, createFetchFaultMacroOp(blockSize, _))
+      .WillOnce(SetArgReferee<1>(faultMacroOp));
+  output.fill({});
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], faultMacroOp);
+}
+
+// Tests that an instruction straddling into a faulting block produces a fault
+// at the instruction's own address
+TEST_P(PipelineFetchUnitTest, fetchFaultStraddlingInstruction) {
+  // Only possible when a partial instruction can be buffered
+  if (insnMinSizeBytes < insnMaxSizeBytes) {
+    ON_CALL(isa, getMaxInstructionSize())
+        .WillByDefault(Return(insnMaxSizeBytes));
+    ON_CALL(isa, getMinInstructionSize())
+        .WillByDefault(Return(insnMinSizeBytes));
+    ON_CALL(mmu, getCompletedInstrReads())
+        .WillByDefault(Return(completedReads));
+
+    // Only the first part of a larger instruction is in block 0
+    ON_CALL(isa, predecode(_, _, _, _)).WillByDefault(Return(0));
+    const uint64_t pc = blockSize - insnMinSizeBytes;
+    fetchUnit.updatePC(pc);
+    fetchUnit.tick();
+    EXPECT_EQ(output.getTailSlots()[0], MacroOp());
+
+    // The rest of it is in a block that faults
+    memory::MemoryReadResult faultResult = {
+        {blockSize, blockSize}, RegisterValue(), 1};
+    span<memory::MemoryReadResult> faulted = {&faultResult, 1};
+    ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(faulted));
+
+    EXPECT_CALL(isa, createFetchFaultMacroOp(pc, _))
+        .WillOnce(SetArgReferee<1>(faultMacroOp));
+    fetchUnit.tick();
+    EXPECT_EQ(output.getTailSlots()[0], faultMacroOp);
+  }
+}
+
+// Tests that after a fault, updating the PC to the same address (e.g. retrying
+// once the fault has been handled) discards the old result and fetches again
+TEST_P(PipelineFetchUnitTest, fetchFaultRecoversAfterUpdatePC) {
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
+
+  const uint64_t pc = 16;
+  fetchUnit.updatePC(pc);
+
+  memory::MemoryReadResult faultResult = {{pc, blockSize}, RegisterValue(), 1};
+  span<memory::MemoryReadResult> faulted = {&faultResult, 1};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(faulted));
+  EXPECT_CALL(isa, createFetchFaultMacroOp(pc, _))
+      .WillOnce(SetArgReferee<1>(faultMacroOp));
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], faultMacroOp);
+
+  // Redirecting must drop completed reads from before the redirect, so the
+  // faulted result can't be picked up again
+  EXPECT_CALL(mmu, clearCompletedIntrReads()).Times(1);
+  fetchUnit.updatePC(pc);
+  testing::Mock::VerifyAndClearExpectations(&mmu);
+
+  // The block is requested again, and this time it has data
+  EXPECT_CALL(mmu,
+              requestInstrRead(Field(&memory::MemoryAccessTarget::vaddr, pc)))
+      .Times(1);
+  fetchUnit.requestFromPC();
+
+  memory::MemoryReadResult dataResult = {{pc, blockSize}, 0, 1};
+  span<memory::MemoryReadResult> fetched = {&dataResult, 1};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(fetched));
+  MacroOp mOp = {uopPtr};
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(insnMaxSizeBytes)));
+  EXPECT_CALL(isa, predecode(_, _, pc, _)).Times(1);
+
+  output.fill({});
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], mOp);
+}
+
+// Tests that a pending fault is dropped when a buffered branch ahead of it is
+// predicted taken, as the faulting block is no longer on the fetch path
+TEST_P(PipelineFetchUnitTest, fetchFaultCancelledByPredictedTakenBranch) {
+  // A fault can only be pending while instructions are still buffered when a
+  // partial instruction can be buffered
+  if (insnMinSizeBytes < insnMaxSizeBytes) {
+    ON_CALL(isa, getMaxInstructionSize())
+        .WillByDefault(Return(insnMaxSizeBytes));
+    ON_CALL(isa, getMinInstructionSize())
+        .WillByDefault(Return(insnMinSizeBytes));
+    ON_CALL(mmu, getCompletedInstrReads())
+        .WillByDefault(Return(completedReads));
+
+    // The end of block 0 holds a max-sized instruction then a min-sized branch
+    MacroOp mOp = {uopPtr};
+    ON_CALL(isa, predecode(_, _, _, _))
+        .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(insnMaxSizeBytes)));
+    MacroOp mOp2 = {uopPtr2};
+    ON_CALL(isa,
+            predecode(_, insnMinSizeBytes, blockSize - insnMinSizeBytes, _))
+        .WillByDefault(DoAll(SetArgReferee<3>(mOp2), Return(insnMinSizeBytes)));
+    ON_CALL(*uop2, isBranch()).WillByDefault(Return(true));
+    const uint64_t target = 0x40;
+    ON_CALL(predictor, predict(_, _, _))
+        .WillByDefault(Return(BranchPrediction({true, target})));
+
+    fetchUnit.updatePC(blockSize - (insnMaxSizeBytes + insnMinSizeBytes));
+    fetchUnit.tick();
+    EXPECT_EQ(output.getTailSlots()[0], mOp);
+
+    // The next block faults, but the branch before it is predicted taken
+    memory::MemoryReadResult faultResult = {
+        {blockSize, blockSize}, RegisterValue(), 1};
+    span<memory::MemoryReadResult> faulted = {&faultResult, 1};
+    ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(faulted));
+    EXPECT_CALL(isa, createFetchFaultMacroOp(_, _)).Times(0);
+
+    output.fill({});
+    fetchUnit.tick();
+    EXPECT_EQ(output.getTailSlots()[0], mOp2);
+
+    // No fault follows: fetch waits for the branch target, and requests it
+    output.fill({});
+    fetchUnit.tick();
+    EXPECT_EQ(output.getTailSlots()[0], MacroOp());
+    EXPECT_CALL(mmu, requestInstrRead(
+                         Field(&memory::MemoryAccessTarget::vaddr, target)))
+        .Times(1);
+    fetchUnit.requestFromPC();
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(PipelineFetchUnitTests, PipelineFetchUnitTest,

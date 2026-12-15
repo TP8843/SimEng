@@ -342,6 +342,9 @@ void ExceptionHandler::printException() const {
     case InstructionException::SMdisabled:
       std::cout << "SME execution attempt when streaming mode disabled";
       break;
+    case InstructionException::InstructionAbort:
+      std::cout << "instruction abort";
+      break;
     default:
       std::cout << "unknown (id: " << static_cast<unsigned int>(exception)
                 << ")";
@@ -373,7 +376,8 @@ void ExceptionHandler::printException() const {
               << static_cast<unsigned int>(byte) << " ";
   }
   std::cout << std::dec << "    ";
-  if (exception == InstructionException::EncodingUnallocated) {
+  if (exception == InstructionException::EncodingUnallocated ||
+      exception == InstructionException::InstructionAbort) {
     std::cout << "<unknown>";
   } else {
     std::cout << metadata.mnemonic << " " << metadata.operandStr;

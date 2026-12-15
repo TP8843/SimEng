@@ -3,6 +3,10 @@
 
 #include "InstructionMetadata.hh"
 
+namespace {
+constexpr uint8_t NO_ENCODING[4] = {};
+}
+
 namespace simeng {
 namespace arch {
 namespace aarch64 {
@@ -133,6 +137,9 @@ Architecture::Architecture(ryml::ConstNodeRef config)
       }
     }
   }
+
+  metadataCache_.emplace_front(NO_ENCODING, 4);
+  fetchFaultMetadata_ = &metadataCache_.front();
 }
 
 Architecture::~Architecture() { cs_close(&capstoneHandle_); }
@@ -219,6 +226,15 @@ uint16_t Architecture::getNumSystemRegisters() const {
 uint8_t Architecture::getMaxInstructionSize() const { return 4; }
 
 uint8_t Architecture::getMinInstructionSize() const { return 4; }
+
+void Architecture::createFetchFaultMacroOp(uint64_t address,
+                                           MacroOp& output) const {
+  output.resize(1);
+  auto& uop = output[0];
+  uop = std::make_shared<Instruction>(*this, *fetchFaultMetadata_,
+                                      InstructionException::InstructionAbort);
+  uop->setInstructionAddress(address);
+}
 
 void Architecture::updateSystemTimerRegisters(RegisterFileSet* regFile,
                                               const uint64_t iterations) const {

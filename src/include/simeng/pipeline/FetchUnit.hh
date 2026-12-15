@@ -1,9 +1,10 @@
 #pragma once
 
-#include <queue>
+#include <deque>
+#include <memory>
 
 #include "simeng/arch/Architecture.hh"
-#include "simeng/memory/MemoryInterface.hh"
+#include "simeng/memory/MMU.hh"
 #include "simeng/pipeline/PipelineBuffer.hh"
 
 namespace simeng {
@@ -38,12 +39,9 @@ class FetchUnit {
  public:
   /** Construct a fetch unit with a reference to an output buffer, the ISA, and
    * the current branch predictor, and information on the instruction memory. */
-  FetchUnit(PipelineBuffer<MacroOp>& output,
-            memory::MemoryInterface& instructionMemory,
-            uint64_t programByteLength, uint64_t entryPoint, uint16_t blockSize,
-            const arch::Architecture& isa, BranchPredictor& branchPredictor);
-
-  ~FetchUnit();
+  FetchUnit(PipelineBuffer<MacroOp>& output, std::shared_ptr<memory::MMU> mmu,
+            uint16_t blockSize, const arch::Architecture& isa,
+            BranchPredictor& branchPredictor);
 
   /** Tick the fetch unit. Retrieves and pre-decodes the instruction at the
    * current program counter. */
@@ -72,21 +70,77 @@ class FetchUnit {
   /** Retrieve the number of branch instructions that have been fetched. */
   uint64_t getBranchFetchedCount() const;
 
+  void setProgramByteLength(uint64_t length) { programByteLength_ = length; }
+
  private:
-  /** An output buffer connecting this unit to the decode unit. */
-  PipelineBuffer<MacroOp>& output_;
+  enum class FetchFault {
+    None,     // No fetch fault
+    Pending,  // Block has returned empty, but earlier instructions must still
+              // be output
+    Sent  // Fault MacroOp has been output
+  };
+
+  /** The address of the next block to fetch, and the offset within it at
+   * which useful data starts. */
+  struct FetchBlock {
+    uint64_t address;
+    uint16_t offset;
+  };
+
+  /** Work out which block the fetch buffer needs next. */
+  FetchBlock nextBlock() const;
+
+  /** Append the next block to the fetch buffer if it has arrived, or record
+   * a pending fault if it came back without data. */
+  void refillFetchBuffer();
+
+  /** Put a fetch-fault macro-op for the current PC into `slot`. */
+  void emitFetchFault(MacroOp& slot);
+
+  /** Supply macro-ops from the loop buffer to decode. */
+  void supplyFromLoopBuffer();
+
+  /** Update the loop buffer with the given instruction and prediction.
+   *  Returns `true` if decoding should be stopped for this tick. */
+  bool updateLoopBuffer(const std::shared_ptr<Instruction>& uop,
+                        const BranchPrediction& prediction, uint16_t offset,
+                        uint8_t bytesRead);
+
+  /** Reference to the currently used ISA. */
+  const arch::Architecture& isa_;
+
+  /** The size of a fetch block, in bytes. */
+  uint16_t blockSize_;
+
+  /** A mask of the bits of the program counter to use for obtaining the block
+   * address to fetch. */
+  uint64_t blockMask_;
+
+  /** The length of the available instruction memory. */
+  uint64_t programByteLength_ = 0;
 
   /** The current program counter. */
   uint64_t pc_ = 0;
 
+  /** The buffer used to hold fetched instruction data. */
+  std::vector<uint8_t> fetchBuffer_;
+
+  /** The amount of data currently in the fetch buffer. */
+  uint16_t bufferedBytes_ = 0;
+
+  /** The current fetch fault state. */
+  FetchFault fetchFault_ = FetchFault::None;
+
+  /** The current program halt state. Set to `true` when the PC leaves the
+   * instruction memory region, and set back to `false` if the PC is returned to
+   * the instruction region. */
+  bool hasHalted_ = false;
+
+  /** An output buffer connecting this unit to the decode unit. */
+  PipelineBuffer<MacroOp>& output_;
+
   /** An interface to the instruction memory. */
-  memory::MemoryInterface& instructionMemory_;
-
-  /** The length of the available instruction memory. */
-  uint64_t programByteLength_;
-
-  /** Reference to the currently used ISA. */
-  const arch::Architecture& isa_;
+  std::shared_ptr<memory::MMU> mmu_;
 
   /** Reference to the current branch predictor. */
   BranchPredictor& branchPredictor_;
@@ -100,26 +154,8 @@ class FetchUnit {
   /** The branch instruction that forms the loop. */
   uint64_t loopBoundaryAddress_ = 0;
 
-  /** The current program halt state. Set to `true` when the PC leaves the
-   * instruction memory region, and set back to `false` if the PC is returned to
-   * the instruction region. */
-  bool hasHalted_ = false;
-
   /** The number of cycles fetch terminated early due to a predicted branch. */
   uint64_t branchStalls_ = 0;
-
-  /** The size of a fetch block, in bytes. */
-  uint16_t blockSize_;
-
-  /** A mask of the bits of the program counter to use for obtaining the block
-   * address to fetch. */
-  uint64_t blockMask_;
-
-  /** The buffer used to hold fetched instruction data. */
-  uint8_t* fetchBuffer_;
-
-  /** The amount of data currently in the fetch buffer. */
-  uint16_t bufferedBytes_ = 0;
 
   /** The number of branch instructions that were fetched. */
   uint64_t branchesFetched_ = 0;

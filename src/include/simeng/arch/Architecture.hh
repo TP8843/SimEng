@@ -42,6 +42,10 @@ class Architecture {
   /** Returns the minimum size of a valid instruction in bytes. */
   virtual uint8_t getMinInstructionSize() const = 0;
 
+  /** Creates a macro-op for a fetch fault at the given address. */
+  virtual void createFetchFaultMacroOp(uint64_t address,
+                                       MacroOp& output) const = 0;
+
   /** Updates System registers of any system-based timers. */
   virtual void updateSystemTimerRegisters(RegisterFileSet* regFile,
                                           const uint64_t iterations) const = 0;

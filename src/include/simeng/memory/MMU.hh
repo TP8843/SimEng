@@ -63,7 +63,7 @@ class MMU {
  public:
   MMU(VAddrTranslator fn, std::function<void()> signalPFQClear);
 
-  ~MMU() {}
+  virtual ~MMU() {}
 
   /** Tick the memory model to process the request queue. */
   void tick();
@@ -90,19 +90,19 @@ class MMU {
 
   /** Queue a read request from the supplied target location. This has zero
    * latency as instruction cache is not currently modelled. */
-  void requestInstrRead(const MemoryAccessTarget& target);
+  virtual void requestInstrRead(const MemoryAccessTarget& target);
 
   requestSuccess requestTranslation(const std::shared_ptr<Instruction>& uop);
 
   /** Retrieve all completed instruction read requests. */
-  const span<MemoryReadResult> getCompletedInstrReads() const;
+  virtual const span<MemoryReadResult> getCompletedInstrReads() const;
 
   /** Supply a virtual address translation that could not instantly be
    * retrieved. */
   void supplyDelayedTranslation(uint64_t vaddr, uint64_t paddr);
 
   /** Clear the completed instruction reads. */
-  void clearCompletedIntrReads();
+  virtual void clearCompletedIntrReads();
 
   /** Returns true if there are any oustanding memory requests in-flight. */
   bool hasPendingRequests() const;

@@ -328,6 +328,9 @@ void ExceptionHandler::printException() const {
       // exception are implemented
       std::cout << "unknown atomic operation";
       break;
+    case InstructionException::InstructionAbort:
+      std::cout << "instruction abort";
+      break;
     default:
       std::cout << "unknown (id: " << static_cast<unsigned int>(exception)
                 << ")";
@@ -361,7 +364,8 @@ void ExceptionHandler::printException() const {
               << static_cast<unsigned int>(metadata.encoding[byteIndex]) << " ";
   }
   std::cout << std::dec << "    ";
-  if (exception == InstructionException::EncodingUnallocated) {
+  if (exception == InstructionException::EncodingUnallocated ||
+      exception == InstructionException::InstructionAbort) {
     std::cout << "<unknown>";
   } else {
     std::cout << metadata.mnemonic << " " << metadata.operandStr;

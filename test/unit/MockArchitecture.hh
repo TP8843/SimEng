@@ -16,6 +16,7 @@ class MockArchitecture : public arch::Architecture {
   MOCK_CONST_METHOD0(getNumSystemRegisters, uint16_t());
   MOCK_CONST_METHOD0(getMaxInstructionSize, uint8_t());
   MOCK_CONST_METHOD0(getMinInstructionSize, uint8_t());
+  MOCK_CONST_METHOD2(createFetchFaultMacroOp, void(uint64_t, MacroOp&));
   MOCK_CONST_METHOD2(updateSystemTimerRegisters,
                      void(RegisterFileSet* regFile, const uint64_t iterations));
   MOCK_CONST_METHOD1(updateAfterContextSwitch, void(const simeng::OS::cpuContext& context));

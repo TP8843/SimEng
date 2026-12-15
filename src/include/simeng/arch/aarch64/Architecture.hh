@@ -40,6 +40,10 @@ class Architecture : public arch::Architecture {
   /** Returns the minimum size of a valid instruction in bytes. */
   uint8_t getMinInstructionSize() const override;
 
+  /** Creates a macro-op for a fetch fault at the given address. */
+  void createFetchFaultMacroOp(uint64_t address,
+                               MacroOp& output) const override;
+
   /** Updates System registers of any system-based timers. */
   void updateSystemTimerRegisters(RegisterFileSet* regFile,
                                   const uint64_t iterations) const override;
@@ -82,6 +86,11 @@ class Architecture : public arch::Architecture {
    * decoded instruction metadata bundle. Metadata is added to the cache as it's
    * decoded, to reduce the overhead of future decoding. */
   mutable std::forward_list<InstructionMetadata> metadataCache_;
+
+  /** Metadata shared by every fetch-fault instruction (no encoding: the
+   * bytes couldn't be fetched). Instructions hold a reference to their
+   * metadata, so it lives as long as the Architecture. */
+  const InstructionMetadata* fetchFaultMetadata_ = nullptr;
 
   /** A reference to a micro decoder object to split macro operations. */
   std::unique_ptr<MicroDecoder> microDecoder_;

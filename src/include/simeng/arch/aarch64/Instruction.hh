@@ -62,7 +62,8 @@ enum class InstructionException {
   ZAregisterStatusUpdate,
   SMZAUpdate,
   ZAdisabled,
-  SMdisabled
+  SMdisabled,
+  InstructionAbort
 };
 
 /** The opcodes of simeng aarch64 micro-operations. */

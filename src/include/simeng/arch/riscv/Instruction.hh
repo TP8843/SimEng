@@ -41,7 +41,8 @@ enum class InstructionException {
   SecureMonitorCall,
   NoAvailablePort,
   IllegalInstruction,
-  PipelineFlush
+  PipelineFlush,
+  InstructionAbort
 };
 
 /** Masks used for manipulating the insnTypeMetadata associated with a RISC-V
