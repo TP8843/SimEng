@@ -926,59 +926,62 @@ void SyscallHandler::handleSyscall() {
       int resource = currentInfo_.registerArguments[1].get<int>();
       uint64_t newLimit = currentInfo_.registerArguments[2].get<uint64_t>();
       uint64_t oldLimit = currentInfo_.registerArguments[3].get<uint64_t>();
-      int64_t retVal = 0;
-      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retVal}};
-      if (pid != 0) {
-        // We only support changes to current process
-        stateChange.modifiedRegisterValues[0] = -LINUX_EPERM;
-      } else {
-        if (resource != RLIMIT_STACK) {
-          std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
-                    << "] Un-supported resource used in "
-                       "prlimit64 syscall."
-                    << std::endl;
-          stateChange.modifiedRegisterValues[0] = -LINUX_EINVAL;
-        } else {
-          if (newLimit) {
-            // Update rlimit for Process
-            uint64_t physAddr =
-                OS_->handleVAddrTranslation(newLimit, currentInfo_.threadId);
-            if (masks::faults::hasFault(physAddr)) {
-              stateChange.modifiedRegisterValues[0] = -LINUX_EFAULT;
-            } else {
-              rlimit newRlim;
-              // If the read memory target does not equal the data required,
-              // request it
-              if (memRead_.target.vaddr != newLimit) {
-                std::unique_ptr<simeng::memory::MemPacket> request =
-                    simeng::memory::MemPacket::createReadRequest(
-                        newLimit, sizeof(rlimit), currentInfo_.threadId, 0, 0);
-                request->paddr_ = physAddr;
-                reqMemAccess_ = true;
-                memPort_->send(std::move(request));
-                if (reqMemAccess_) return;
-                return;
-              }
+      auto process = OS_->getProcess(currentInfo_.threadId);
+      // Taken before any update so the old limit is returned. (This case runs
+      // again once the new limit has been read from memory, still before the
+      // update.)
+      rlimit oldRlim = process->stackRlim_;
+      stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {0ull}};
 
-              std::memcpy(&newRlim, memRead_.data.getAsVector<char>(),
-                          sizeof(rlimit));
-              OS_->getProcess(currentInfo_.threadId)->stackRlim_ = newRlim;
-            }
-          }
-          if (oldLimit) {
-            // Update rlimit struct pointed to by oldLimit
-            rlimit rlim = OS_->getProcess(currentInfo_.threadId)->stackRlim_;
-            std::vector<uint8_t> vec(sizeof(rlimit), '\0');
-            std::memcpy(vec.data(), &rlim, sizeof(rlimit));
-            // Write the new rlimit struct to memory
-            for (size_t i = 0; i < sizeof(rlimit); i++) {
-              stateChange.memoryAddresses.push_back({oldLimit + i, 1});
-              stateChange.memoryAddressValues.push_back({vec[i], 1});
-            }
-          }
-        }
+      // Only the calling process is supported
+      if (pid != 0 && static_cast<uint64_t>(pid) != process->getTGID()) {
+        stateChange.modifiedRegisterValues[0] = -LINUX_ESRCH;
+        break;
       }
 
+      if (resource != syscalls::prlimit::LINUX_RLIMIT_STACK) {
+        std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
+                  << "] Un-supported resource used in prlimit64 syscall."
+                  << std::endl;
+        stateChange.modifiedRegisterValues[0] = -LINUX_EINVAL;
+        break;
+      }
+
+      if (newLimit) {
+        uint64_t physAddr =
+            OS_->handleVAddrTranslation(newLimit, currentInfo_.threadId);
+        if (masks::faults::hasFault(physAddr)) {
+          stateChange.modifiedRegisterValues[0] = -LINUX_EFAULT;
+          break;
+        }
+        // Read the new limit from memory, re-running this case from tick()
+        // once the data has arrived
+        if (memRead_.target.vaddr != newLimit) {
+          std::unique_ptr<simeng::memory::MemPacket> request =
+              simeng::memory::MemPacket::createReadRequest(
+                  newLimit, sizeof(rlimit), currentInfo_.threadId, 0, 0);
+          request->paddr_ = physAddr;
+          reqMemAccess_ = true;
+          currentInfo_.started = false;
+          memPort_->send(std::move(request));
+          if (reqMemAccess_) return;
+        }
+        rlimit newRlim;
+        std::memcpy(&newRlim, memRead_.data.getAsVector<char>(),
+                    sizeof(rlimit));
+        if (newRlim.rlim_cur > newRlim.rlim_max) {
+          stateChange.modifiedRegisterValues[0] = -LINUX_EINVAL;
+          break;
+        }
+        process->stackRlim_ = newRlim;
+      }
+
+      // Return the previous limit
+      if (oldLimit) {
+        stateChange.memoryAddresses.push_back({oldLimit, sizeof(rlimit)});
+        stateChange.memoryAddressValues.push_back(RegisterValue(
+            reinterpret_cast<const char*>(&oldRlim), sizeof(rlimit)));
+      }
       break;
     }
     case 278: {  // getrandom

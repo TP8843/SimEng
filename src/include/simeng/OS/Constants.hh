@@ -23,6 +23,9 @@ namespace syscalls {
 namespace prlimit {
 /** Value denoting an infinite limit on an associated attribute.*/
 static constexpr uint64_t RLIM_INF = 0xffffffffffffffff;
+
+/** Linux's resource number for the stack size limit. */
+static constexpr int LINUX_RLIMIT_STACK = 3;
 }  // namespace prlimit
 
 namespace mmap {

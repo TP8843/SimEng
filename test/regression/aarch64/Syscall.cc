@@ -1693,7 +1693,90 @@ TEST_P(Syscall, mprotect) {
 }
 
 // TODO: write mbind test
-// TODO: write prlimit64 test
+
+TEST_P(Syscall, prlimit64) {
+  // Heap: [0, 16) new limit {cur, max}, [16, 32) old limit, [32, 48) second
+  // old limit (both 0xFF-filled), [48, 64) invalid limit {cur > max}
+  initialHeapData_.assign(64, -1);
+  uint64_t newRlim[2] = {0x100000, 0x200000};
+  uint64_t badRlim[2] = {0x300000, 0x200000};
+  memcpy(initialHeapData_.data(), newRlim, 16);
+  memcpy(initialHeapData_.data() + 48, badRlim, 16);
+
+  RUN_AARCH64(R"(
+    # Get heap address
+    mov x0, 0
+    mov x8, 214
+    svc #0
+    mov x20, x0
+
+    # prlimit64(0, RLIMIT_STACK, new=heap, old=heap+16) = 0
+    mov x0, #0
+    mov x1, #3
+    mov x2, x20
+    add x3, x20, #16
+    mov x8, #261
+    svc #0
+    mov x21, x0
+
+    # prlimit64(0, RLIMIT_STACK, NULL, old=heap+32) = 0: reads the new limit
+    mov x0, #0
+    mov x1, #3
+    mov x2, #0
+    add x3, x20, #32
+    mov x8, #261
+    svc #0
+    mov x22, x0
+
+    # prlimit64(0, RLIMIT_STACK, new={cur > max}, old=heap+16) = -EINVAL
+    mov x0, #0
+    mov x1, #3
+    add x2, x20, #48
+    add x3, x20, #16
+    mov x8, #261
+    svc #0
+    mov x23, x0
+
+    # prlimit64(1234, RLIMIT_STACK, NULL, old=heap+16) = -ESRCH
+    mov x0, #1234
+    mov x1, #3
+    mov x2, #0
+    add x3, x20, #16
+    mov x8, #261
+    svc #0
+    mov x24, x0
+
+    # prlimit64(0, RLIMIT_NOFILE, NULL, old=heap+16) = -EINVAL (unsupported)
+    mov x0, #0
+    mov x1, #7
+    mov x2, #0
+    add x3, x20, #16
+    mov x8, #261
+    svc #0
+    mov x25, x0
+  )");
+  // The initial limit is {Stack-Size, Stack-Size}, page-aligned (Process.cc)
+  uint64_t stackSize = upAlign(
+      simeng::config::SimInfo::getConfig()["Process-Image"]["Stack-Size"]
+          .as<uint64_t>(),
+      process_->getPageSize());
+  EXPECT_EQ(getGeneralRegister<int64_t>(21), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(22), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(23), -22);  // -EINVAL
+  EXPECT_EQ(getGeneralRegister<int64_t>(24), -3);   // -ESRCH
+  EXPECT_EQ(getGeneralRegister<int64_t>(25), -22);  // -EINVAL
+  // The first call returned the initial limit, not the new one, and the
+  // failed calls didn't overwrite it
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 16), stackSize);
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 24), stackSize);
+  // The second call returned the new limit, and the invalid one wasn't applied
+  EXPECT_EQ(process_->stackRlim_.rlim_cur, 0x100000u);
+  EXPECT_EQ(process_->stackRlim_.rlim_max, 0x200000u);
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 32), 0x100000u);
+  EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 40), 0x200000u);
+}
+
+
 // TODO: write rseq test
 
 TEST_P(Syscall, munmap) {
