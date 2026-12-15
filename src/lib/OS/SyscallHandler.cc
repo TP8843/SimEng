@@ -652,7 +652,7 @@ void SyscallHandler::handleSyscall() {
       int pid = currentInfo_.registerArguments[0].get<int>();
       int signal = currentInfo_.registerArguments[1].get<int>();
 
-      if (signal != 0x11) {
+      if (signal != syscalls::signal::LINUX_SIGCHLD) {
         std::cerr << "[SimEng:SyscallHandler:" << currentInfo_.threadId
                   << "] Arguments supplied to kill syscall "
                      "not supported.\n"
@@ -666,44 +666,40 @@ void SyscallHandler::handleSyscall() {
                 << " with SIGCHLD signal. Nothing done at the moment... "
                 << std::endl;
       stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {0ull}};
+      break;
     }
     case 131: {  // tgkill
-      int tgid = currentInfo_.registerArguments[0].get<int>();
-      int tid = currentInfo_.registerArguments[1].get<int>();
+      int64_t tgid = currentInfo_.registerArguments[0].get<int>();
+      int64_t tid = currentInfo_.registerArguments[1].get<int>();
       int signal = currentInfo_.registerArguments[2].get<int>();
       int64_t retVal = 0;
-      bool idleOnComplete = false;
 
-      // Only support SIGABORT or no signal
-      if (signal != SIGABRT || signal != 0) {
+      if (tgid <= 0 || tid <= 0) {
         retVal = -LINUX_EINVAL;
-      } else {
-        auto proc = OS_->getProcess(tid);
-        uint64_t procTgid = proc->getTGID();
-        if (tgid == -1) {
-          // Terminate all processes in thread group
-          OS_->terminateThreadGroup(procTgid);
-          std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
-                    << "] Received tgkill syscall on "
-                       "Thread Group "
-                    << procTgid << ". Terminating with signal " << signal
-                    << std::endl;
-          idleOnComplete = true;
-        } else {
-          if (proc->getTGID() == static_cast<uint64_t>(tgid)) {
-            idleOnComplete = (proc->status_ == procStatus::executing);
-            OS_->terminateThread(tid);
-            std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
-                      << "] Received tgkill syscall on Thread " << tid
-                      << " in Thread Group " << tgid
-                      << ". Terminating with signal " << signal << std::endl;
-          } else {
-            retVal = -LINUX_ESRCH;
-          }
-        }
+      } else if (!OS_->hasProcess(tid) ||
+                  OS_->getProcess(tid)->getTGID() !=
+                      static_cast<uint64_t>(tgid)) {
+        retVal = -LINUX_ESRCH;
+      } else if (signal == syscalls::signal::LINUX_SIGABRT) {
+        // No signal handlers are supported, so SIGABRT takes its default
+        // action: terminate the whole thread group
+        bool ownGroup = OS_->getProcess(currentInfo_.threadId)->getTGID() ==
+                        static_cast<uint64_t>(tgid);
+        OS_->terminateThreadGroup(tgid);
+        std::cout << "[SimEng:SyscallHandler:" << currentInfo_.threadId
+                  << "] Received tgkill syscall on Thread Group " << tgid
+                  << ". Terminating with signal " << signal << std::endl;
+        // As exit_group, if the caller's own group was terminated
+        if (ownGroup) return concludeSyscall({}, false, true);
+      } else if (signal != 0) {
+        // Signal 0 only checks the thread exists
+        std::cerr << "[SimEng:SyscallHandler:" << currentInfo_.threadId
+                  << "] Unsupported signal " << signal
+                  << " passed to tgkill" << std::endl;
+        retVal = -LINUX_EINVAL;
       }
       stateChange = {ChangeType::REPLACEMENT, {currentInfo_.ret}, {retVal}};
-      return concludeSyscall(stateChange, false, idleOnComplete);
+      break;
     }
     case 132: {  // sigaltstack
       // TODO: Implement syscall logic. Ignored for now as it's assumed the

@@ -231,6 +231,9 @@ class SimOS {
     return processItr->second->vmHasFile(vaddr);
   }
 
+  /** Whether a thread with this TID exists. */
+  bool hasProcess(uint64_t tid) const { return processes_.count(tid) != 0; }
+
   uint64_t getNumPageFaults() const { return numPageFaults_; }
 
   /** Set up friend class with RegressionTest to enable exclusive access to

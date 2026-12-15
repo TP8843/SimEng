@@ -1442,7 +1442,92 @@ TEST_P(Syscall, sched_getaffinity) {
   EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 8), ~0ull);
 }
 
-// TODO: write tgkill test
+TEST_P(Syscall, tgkill) {
+  RUN_RISCV(R"(
+    # s2 = getpid(), s3 = gettid()
+    li a7, 172
+    ecall
+    mv s2, a0
+    li a7, 178
+    ecall
+    mv s3, a0
+
+    # kill(pid, SIGCHLD) = 0 (was overwritten by the tgkill fall-through)
+    mv a0, s2
+    li a1, 17
+    li a7, 129
+    ecall
+    mv t1, a0
+
+    # tgkill(pid, tid, 0) = 0: existence check only
+    mv a0, s2
+    mv a1, s3
+    li a2, 0
+    li a7, 131
+    ecall
+    mv t2, a0
+
+    # tgkill(0, tid, 0) = -EINVAL
+    li a0, 0
+    mv a1, s3
+    li a2, 0
+    li a7, 131
+    ecall
+    mv t3, a0
+
+    # tgkill(pid, 1234, 0) = -ESRCH: no such thread (doesn't exit SimEng)
+    mv a0, s2
+    li a1, 1234
+    li a2, 0
+    li a7, 131
+    ecall
+    mv t4, a0
+
+    # tgkill(1234, tid, 0) = -ESRCH: thread isn't in that group
+    li a0, 1234
+    mv a1, s3
+    li a2, 0
+    li a7, 131
+    ecall
+    mv t5, a0
+
+    # tgkill(pid, tid, SIGTERM) = -EINVAL: unsupported signal
+    mv a0, s2
+    mv a1, s3
+    li a2, 15
+    li a7, 131
+    ecall
+    mv t6, a0
+  )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(6), 0);     // t1
+  EXPECT_EQ(getGeneralRegister<int64_t>(7), 0);     // t2
+  EXPECT_EQ(getGeneralRegister<int64_t>(28), -22);  // t3: -EINVAL
+  EXPECT_EQ(getGeneralRegister<int64_t>(29), -3);   // t4: -ESRCH
+  EXPECT_EQ(getGeneralRegister<int64_t>(30), -3);   // t5: -ESRCH
+  EXPECT_EQ(getGeneralRegister<int64_t>(31), -22);  // t6: -EINVAL
+}
+
+// abort() is tgkill(getpid(), gettid(), SIGABRT): it ends the program, so
+// the instruction after it never runs
+TEST_P(Syscall, tgkill_sigabrt) {
+  RUN_RISCV(R"(
+    li a7, 172
+    ecall
+    mv s2, a0
+    li a7, 178
+    ecall
+
+    # tgkill(pid, tid, SIGABRT)
+    mv a1, a0
+    mv a0, s2
+    li a2, 6
+    li a7, 131
+    ecall
+    li t1, 1
+  )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(6), 0);  // t1 never set
+}
+
 // TODO: write rt_sigaction test
 // TODO: write rt_sigprocmask test
 

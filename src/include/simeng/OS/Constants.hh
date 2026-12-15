@@ -27,6 +27,11 @@ static constexpr uint64_t RLIM_INF = 0xffffffffffffffff;
 /** Linux's resource number for the stack size limit. */
 static constexpr int LINUX_RLIMIT_STACK = 3;
 }  // namespace prlimit
+namespace signal {
+  /** Linux signal numbers (SIGCHLD differs on macOS: 20). */
+  static constexpr int LINUX_SIGABRT = 6;
+  static constexpr int LINUX_SIGCHLD = 17;
+} // namespace signal
 
 namespace mmap {
 namespace prot {

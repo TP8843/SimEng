@@ -1397,7 +1397,93 @@ TEST_P(Syscall, sched_getaffinity) {
   EXPECT_EQ(getMemoryValue<uint64_t>(process_->getHeapStart() + 8), ~0ull);
 }
 
-// TODO: write tgkill test
+TEST_P(Syscall, tgkill) {
+  RUN_AARCH64(R"(
+    # x19 = getpid(), x20 = gettid()
+    mov x8, #172
+    svc #0
+    mov x19, x0
+    mov x8, #178
+    svc #0
+    mov x20, x0
+
+    # kill(pid, SIGCHLD) = 0 (was overwritten by the tgkill fall-through)
+    mov x0, x19
+    mov x1, #17
+    mov x8, #129
+    svc #0
+    mov x21, x0
+
+    # tgkill(pid, tid, 0) = 0: existence check only
+    mov x0, x19
+    mov x1, x20
+    mov x2, #0
+    mov x8, #131
+    svc #0
+    mov x22, x0
+
+    # tgkill(0, tid, 0) = -EINVAL
+    mov x0, #0
+    mov x1, x20
+    mov x2, #0
+    mov x8, #131
+    svc #0
+    mov x23, x0
+
+    # tgkill(pid, 1234, 0) = -ESRCH: no such thread (doesn't exit SimEng)
+    mov x0, x19
+    mov x1, #1234
+    mov x2, #0
+    mov x8, #131
+    svc #0
+    mov x24, x0
+
+    # tgkill(1234, tid, 0) = -ESRCH: thread isn't in that group
+    mov x0, #1234
+    mov x1, x20
+    mov x2, #0
+    mov x8, #131
+    svc #0
+    mov x25, x0
+
+    # tgkill(pid, tid, SIGTERM) = -EINVAL: unsupported signal
+    mov x0, x19
+    mov x1, x20
+    mov x2, #15
+    mov x8, #131
+    svc #0
+    mov x26, x0
+  )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(21), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(22), 0);
+  EXPECT_EQ(getGeneralRegister<int64_t>(23), -22);  // -EINVAL
+  EXPECT_EQ(getGeneralRegister<int64_t>(24), -3);   // -ESRCH
+  EXPECT_EQ(getGeneralRegister<int64_t>(25), -3);   // -ESRCH
+  EXPECT_EQ(getGeneralRegister<int64_t>(26), -22);  // -EINVAL
+}
+
+// abort() is tgkill(getpid(), gettid(), SIGABRT): it ends the program, so
+// the instruction after it never runs
+TEST_P(Syscall, tgkill_sigabrt) {
+  RUN_AARCH64(R"(
+    mov x8, #172
+    svc #0
+    mov x19, x0
+    mov x8, #178
+    svc #0
+
+    # tgkill(pid, tid, SIGABRT)
+    mov x1, x0
+    mov x0, x19
+    mov x2, #6
+    mov x8, #131
+    svc #0
+    mov x21, #1
+  )");
+  EXPECT_EQ(getGeneralRegister<int64_t>(21), 0);
+}
+
+
 // TODO: write rt_sigaction test
 // TODO: write rt_sigprocmask test
 
