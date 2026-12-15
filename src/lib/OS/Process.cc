@@ -153,7 +153,7 @@ void Process::loadElf(Elf& elf) {
 
     uint64_t size = endAddrMemSz - startAddr;
 
-    uint64_t retAddr = memRegion_->mmapRegion(
+    int64_t retAddr = memRegion_->mmapRegion(
         startAddr, size, 0, syscalls::mmap::flags::SIMENG_MAP_FIXED,
         HostFileMMap());
 
@@ -173,9 +173,15 @@ void Process::loadElf(Elf& elf) {
   }
 
   if (brk > bss) {
-    memRegion_->mmapRegion(bss, brk - bss, 0,
+    int64_t bssAddr = memRegion_->mmapRegion(bss, brk - bss, 0,
                            syscalls::mmap::flags::SIMENG_MAP_FIXED,
                            HostFileMMap());
+    if (bssAddr != static_cast<int64_t>(bss)) {
+      std::cerr << "[SimEng:Process] Failed to map ELF bss at 0x" << std::hex
+                << bss << std::dec << " (size " << brk - bss << "): error "
+                << bssAddr << std::endl;
+      std::exit(1);
+    }
     uint64_t phyaddr = OS_->requestPageFrames(brk - bss);
     pageTable_->createMapping(bss, phyaddr, brk - bss);
   }
