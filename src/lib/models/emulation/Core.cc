@@ -1,6 +1,7 @@
 #include "simeng/models/emulation/Core.hh"
 
 #include <cstring>
+#include <iostream>
 
 #include "simeng/Core.hh"
 #include "simeng/memory/MemRequests.hh"
@@ -148,56 +149,13 @@ void Core::tick() {
 
   // Determine if new uops are needed to be fetched
   if (microOps_.empty() && (status_ != CoreStatus::switching)) {
-    // Fetch
-    // Find fetched memory that matches the current PC
-    const auto& fetched = mmu_->getCompletedInstrReads();
-    // If no instruction has been fetched, fetch it
-    if (fetched.size() == 0) {
-      if (!waitingOnRead_) {
-        requestFetch();
-      }
-      return;
-    }
+    // Fetch: decode from the fetch buffer, refilling it a cache line at a
+    // time
+    if (!fetchInstructionBytes()) return;
 
-    uint64_t toLineEnd = cacheLineWidth_ - (pc_ % cacheLineWidth_);
-    uint16_t first = std::min<uint64_t>(FETCH_SIZE, toLineEnd);
-
-    const memory::MemoryReadResult* head = nullptr;
-    const memory::MemoryReadResult* tail = nullptr;
-
-    for (const auto& r : fetched) {
-      if (r.target.vaddr == pc_) head = &r;
-      if (first < FETCH_SIZE && r.target.vaddr == pc_ + first) tail = &r;
-    }
-
-    if (head == nullptr || (first < FETCH_SIZE && tail == nullptr)) {
-      // Not all fetched instructions are available yet
-      return;
-    }
-
-    std::array<uint8_t, FETCH_SIZE> instructionBytes{};
-    std::memcpy(instructionBytes.data(), head->data.getAsVector<uint8_t>(), first);
-    if (tail) {
-      std::memcpy(instructionBytes.data() + first, tail->data.getAsVector<uint8_t>(), FETCH_SIZE - first);
-    }
-
-    auto bytesRead = isa_.predecode(instructionBytes.data(), FETCH_SIZE, pc_, macroOp_);
-
-    if (bytesRead == 100) {  // Clear the fetched data
-      mmu_->clearCompletedIntrReads();
-
-      pc_ += 4;
-
-      requestFetch();
-      return;
-    }
-
-    // Clear the fetched data
-    mmu_->clearCompletedIntrReads();
-
+    auto bytesRead = isa_.predecode(fetchBuf_.data() + (pc_ - fetchBufBase_),
+                                    FETCH_SIZE, pc_, macroOp_);
     pc_ += bytesRead;
-
-    requestFetch();
 
     // Decode
     for (size_t index = 0; index < macroOp_.size(); index++) {
@@ -287,7 +245,16 @@ void Core::execute(std::shared_ptr<Instruction>& uop) {
           "[SimEng:Core] Store data count does not match generated addresses");
 
       // Set memory addresses for the write request
-      uop->setMemoryAddresses(previousAddresses_);      
+      uop->setMemoryAddresses(previousAddresses_);
+
+      // A store into buffered instruction bytes (self-modifying code) makes
+      // them stale
+      for (const auto& target : previousAddresses_) {
+        if (overlapsFetchBuffer(target.vaddr, target.size)) {
+          invalidateFetchBuffer();
+          break;
+        }
+      }
 
       if (!issueWrite(uop)) {
         writeRequestPending_ = true;
@@ -299,15 +266,54 @@ void Core::execute(std::shared_ptr<Instruction>& uop) {
   } else if (uop->isBranch()) {
     pc_ = uop->getBranchAddress();
     branchesExecuted_++;
-
-    // Clear the fetched data
-    mmu_->clearCompletedIntrReads();
-
-    requestFetch();
   }
 
   // Writeback
   writeback(uop);
+}
+
+bool Core::fetchInstructionBytes() {
+  uint64_t bufEnd = fetchBufBase_ + fetchBuf_.size();
+  if (pc_ >= fetchBufBase_ && pc_ + FETCH_SIZE <= bufEnd) return true;
+
+  // If pc_ is in the buffer but its instruction may run past the end (a
+  // cache line boundary), append the next line; otherwise start afresh from
+  // the line holding pc_
+  bool append = !fetchBuf_.empty() && pc_ >= fetchBufBase_ && pc_ < bufEnd;
+  uint64_t line = append ? bufEnd : pc_ - (pc_ % cacheLineWidth_);
+
+  if (fetchPending_ != line) {
+    mmu_->clearCompletedIntrReads();
+    mmu_->requestInstrRead({line, static_cast<uint32_t>(cacheLineWidth_)});
+    fetchPending_ = line;
+  }
+
+  for (const auto& read : mmu_->getCompletedInstrReads()) {
+    if (read.target.vaddr != line) continue;
+    if (read.data.size() == 0) {
+      // A faulting or ignored read returns no data
+      std::cerr << "[SimEng:Core] Instruction fetch abort at 0x" << std::hex
+                << line << " (pc 0x" << pc_ << ")" << std::dec << std::endl;
+      std::exit(1);
+    }
+    if (append) {
+      // Keep only the bytes from pc_ onwards, so the buffer stays small
+      fetchBuf_.erase(fetchBuf_.begin(),
+                      fetchBuf_.begin() + (pc_ - fetchBufBase_));
+      fetchBufBase_ = pc_;
+    } else {
+      fetchBuf_.clear();
+      fetchBufBase_ = line;
+    }
+    const uint8_t* bytes = read.data.getAsVector<uint8_t>();
+    fetchBuf_.insert(fetchBuf_.end(), bytes, bytes + read.data.size());
+    fetchPending_ = NO_FETCH;
+    mmu_->clearCompletedIntrReads();
+    break;
+  }
+
+  bufEnd = fetchBufBase_ + fetchBuf_.size();
+  return pc_ >= fetchBufBase_ && pc_ + FETCH_SIZE <= bufEnd;
 }
 
 void Core::handleException(const std::shared_ptr<Instruction>& instruction) {
@@ -343,10 +349,9 @@ void Core::processException() {
   } else {
     pc_ = result.instructionAddress;
 
-    // Clear the fetched data
-    mmu_->clearCompletedIntrReads();
-
-    requestFetch();
+    // Syscalls may have changed memory or mappings (write to code, mmap,
+    // munmap, mprotect), so restart fetching
+    invalidateFetchBuffer();
 
     applyStateChange(result.stateChange);
     if (result.idleAfterSyscall) {
@@ -435,9 +440,13 @@ void Core::applyStateChange(const OS::ProcessStateChange& change) {
   // TODO: Analyse if ChangeType::INCREMENT or ChangeType::DECREMENT case is
   // required for memory changes
   for (size_t i = 0; i < change.memoryAddresses.size(); i++) {
+    if (overlapsFetchBuffer(change.memoryAddresses[i].vaddr,
+                            change.memoryAddresses[i].size))
+      invalidateFetchBuffer();
     mmu_->requestWrite(change.memoryAddresses[i],
                        change.memoryAddressValues[i]);
   }
+
 }
 
 CoreStatus Core::getStatus() { return status_; }
@@ -490,11 +499,10 @@ void Core::schedule(simeng::OS::cpuContext newContext) {
   isa_.updateAfterContextSwitch(newContext);
   mmu_->setTid(currentTID_);
 
-  // Clear the fetched data
+  // A different thread may have a different address space; the first tick
+  // fetches from the new pc_
   mmu_->clearCompletedIntrReads();
-
-  mmu_->requestInstrRead({pc_, FETCH_SIZE});
-  waitingOnRead_ = true;
+  invalidateFetchBuffer();
 }
 
 bool Core::interrupt() {

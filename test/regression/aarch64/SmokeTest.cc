@@ -72,4 +72,26 @@ INSTANTIATE_TEST_SUITE_P(
                                       "{Interface-Type: Fixed, Access-Latency: 4}}}")),
     paramToString);
 
+// Test that a store over an instruction that has already been fetched and
+// executed takes effect when the instruction runs again (self-modifying
+// code): the first pass runs `mov x0, #1`, then overwrites it with
+// `mov x0, #42` and loops back
+TEST_P(SmokeTest, selfModifyingCode) {
+  RUN_AARCH64(R"(
+    mov x3, #0
+    adr x1, patched
+    movz w2, #0x0540
+    movk w2, #0xd280, lsl #16
+  patched:
+    mov x0, #1
+    add x3, x3, #1
+    cmp x3, #2
+    b.eq done
+    str w2, [x1]
+    b patched
+  done:
+  )");
+  EXPECT_EQ(getGeneralRegister<uint64_t>(3), 2u);
+  EXPECT_EQ(getGeneralRegister<uint64_t>(0), 42u);
+}
 }  // namespace

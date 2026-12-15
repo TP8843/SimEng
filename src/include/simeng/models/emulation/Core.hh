@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <queue>
 #include <string>
+#include <vector>
 
 #include "simeng/ArchitecturalRegisterFileSet.hh"
 #include "simeng/Core.hh"
@@ -89,16 +91,24 @@ class Core : public simeng::Core {
   /** Process the active exception. */
   void processException();
 
-  /** Request FETCH_SIZE bytes at pc_, splitting at cache line boundaries. */
-  void requestFetch() {
-    uint64_t toLineEnd = cacheLineWidth_ - (pc_ % cacheLineWidth_);
-    uint16_t first = std::min<uint64_t>(FETCH_SIZE, toLineEnd);
+  /** Make sure the FETCH_SIZE bytes at pc_ are in the fetch buffer,
+   * requesting the cache line that holds them if not. Returns false while the
+   * request is outstanding. */
+  bool fetchInstructionBytes();
 
-    mmu_->requestInstrRead({pc_, first});
-    if (first < FETCH_SIZE) {
-      mmu_->requestInstrRead({pc_ + first, uint16_t(FETCH_SIZE - first)});
-    }
-    waitingOnRead_ = true;
+  /** Discard the fetch buffer, so the next fetch reads memory again. Called
+   * whenever the bytes it holds may be stale: a store or syscall memory write
+   * overlapping it, an exception, or a context switch. */
+  void invalidateFetchBuffer() {
+    fetchBuf_.clear();
+    fetchBufBase_ = 0;
+    fetchPending_ = NO_FETCH;
+  }
+
+  /** Whether [addr, addr + size) overlaps the fetch buffer. */
+  bool overlapsFetchBuffer(uint64_t addr, uint64_t size) const {
+    return !fetchBuf_.empty() && addr < fetchBufBase_ + fetchBuf_.size() &&
+           fetchBufBase_ < addr + size;
   }
 
   /** Try to hand `uop`'s reads/writes to the MMU. Returns true if accepted. */
@@ -148,8 +158,20 @@ class Core : public simeng::Core {
   /** The current program counter. */
   uint64_t pc_ = 0;
 
-  /** Whether or not a request for an instruction fetch is active. */
-  bool waitingOnRead_ = false;
+  /** Sentinel for `fetchPending_`: no instruction fetch outstanding. */
+  static constexpr uint64_t NO_FETCH = UINT64_MAX;
+
+  /** Instruction bytes from virtual address `fetchBufBase_` onwards: whole
+   * cache lines fetched through the MMU, so most instructions are decoded
+   * without a memory request of their own. */
+  std::vector<uint8_t> fetchBuf_;
+
+  /** Virtual address of `fetchBuf_[0]`. */
+  uint64_t fetchBufBase_ = 0;
+
+  /** Address of the cache line requested and not yet received, or
+   * NO_FETCH. */
+  uint64_t fetchPending_ = NO_FETCH;
 
   /** The core's register file set. */
   RegisterFileSet registerFileSet_;
@@ -212,7 +234,7 @@ class Core : public simeng::Core {
   bool readRequestPending_ = false;
   bool writeRequestPending_ = false;
 
-  /** Track cache line width for unaligned instruction fetches. */
+  /** Cache line width: the unit in which instructions are fetched. */
   uint64_t cacheLineWidth_ = 0;
 };
 
