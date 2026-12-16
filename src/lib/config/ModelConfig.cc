@@ -1072,6 +1072,33 @@ void ModelConfig::postValidation() {
                 "and Core-Count must be divisible by Package-Count\n";
   }
 
+  std::string coreModel =
+      configTree_["Core"]["Simulation-Mode"].as<std::string>();
+
+  if (coreModel != "emulation") {
+    bool fetchBlockSizeValid =
+        expectations_["Fetch"]["Fetch-Block-Size"]
+            .validateConfigNode(configTree_["Fetch"]["Fetch-Block-Size"])
+            .valid;
+    bool cacheLineWidthValid =
+        expectations_["Memory-Hierarchy"]["Cache-Line-Width"]
+            .validateConfigNode(
+                configTree_["Memory-Hierarchy"]["Cache-Line-Width"])
+            .valid;
+    if (fetchBlockSizeValid && cacheLineWidthValid) {
+      uint64_t cacheLineWidth =
+          configTree_["Memory-Hierarchy"]["Cache-Line-Width"].as<uint64_t>();
+      uint64_t fetchBlockSize =
+          configTree_["Fetch"]["Fetch-Block-Size"].as<uint64_t>();
+
+      if (cacheLineWidth % fetchBlockSize != 0) {
+        invalid_ << "\t- Cache-Line-Width (" << cacheLineWidth
+                 << ") must be a multiple of Fetch-Block-Size ("
+                 << fetchBlockSize << ")\n";
+      }
+    }
+  }
+
   // Convert all instruction group strings to their corresponding group
   // numbers into another config option
   for (ryml::NodeRef node : configTree_["Ports"]) {

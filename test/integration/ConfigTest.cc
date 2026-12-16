@@ -1,6 +1,7 @@
 #include <fstream>
 #include <iostream>
 
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "simeng/OS/Constants.hh"
 #include "simeng/config/SimInfo.hh"
@@ -493,6 +494,61 @@ TEST(ConfigTest, DramSizeLowerBound) {
   ASSERT_DEATH(
       { simeng::config::SimInfo::addToConfig(config(0, bound)); },
       "Invalid \"Heap-Size\" value of \"0\"");
+}
+
+TEST(ConfigTest, InvalidCacheLineWidth) {
+  simeng::config::SimInfo::generateDefault(simeng::config::ISA::AArch64, true);
+
+  EXPECT_DEATH(
+      {
+        simeng::config::SimInfo::addToConfig(
+            "{Core: {Simulation-Mode: outoforder }, "
+            "Memory-Hierarchy: {Cache-Line-Width: 16}, "
+            "Fetch: {Fetch-Block-Size: 32}}");
+      },
+      "Cache-Line-Width \\(16\\) must be a multiple of Fetch-Block-Size "
+      "\\(32\\)");
+
+  EXPECT_DEATH(
+      {
+        simeng::config::SimInfo::addToConfig(
+            "{Core: {Simulation-Mode: outoforder }, "
+            "Memory-Hierarchy: {Cache-Line-Width: 16}, "
+            "Fetch: {Fetch-Block-Size: 0}}");
+      },
+      "Fetch-Block-Size 0 not in set");
+
+  // An invalid Fetch-Block-Size is reported on its own, without a knock-on
+  // "must be a multiple" error
+  EXPECT_DEATH(
+      {
+        simeng::config::SimInfo::addToConfig(
+            "{Core: {Simulation-Mode: outoforder}, "
+            "Memory-Hierarchy: {Cache-Line-Width: 64}, "
+            "Fetch: {Fetch-Block-Size: 24}}");
+      },
+      testing::AllOf(testing::HasSubstr("Fetch-Block-Size 24 not in set"),
+                     testing::Not(testing::HasSubstr("must be a multiple"))));
+
+  EXPECT_EXIT(
+      {
+        simeng::config::SimInfo::addToConfig(
+            "{Core: {Simulation-Mode: outoforder }, "
+            "Memory-Hierarchy: {Cache-Line-Width: 64}, "
+            "Fetch: {Fetch-Block-Size: 32}}");
+        exit(0);
+      },
+      ::testing::ExitedWithCode(0), "");
+
+  EXPECT_EXIT(
+      {
+        simeng::config::SimInfo::addToConfig(
+            "{Core: {Simulation-Mode: emulation }, "
+            "Memory-Hierarchy: {Cache-Line-Width: 16}, "
+            "Fetch: {Fetch-Block-Size: 32}}");
+        exit(0);
+      },
+      ::testing::ExitedWithCode(0), "");
 }
 
 // Keys the config doesn't expect are reported on stderr and ignored, with
