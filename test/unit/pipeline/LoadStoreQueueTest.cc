@@ -1,14 +1,18 @@
+#include "../ConfigInit.hh"
 #include "../MockInstruction.hh"
-#include "../MockMemoryInterface.hh"
+#include "../MockMMU.hh"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "simeng/Instruction.hh"
+#include "simeng/RegisterValue.hh"
 #include "simeng/pipeline/LoadStoreQueue.hh"
 
 using ::testing::_;
 using ::testing::AtLeast;
+using ::testing::NiceMock;
 using ::testing::Property;
 using ::testing::Return;
+using ::testing::Truly;
 
 namespace simeng {
 namespace pipeline {
@@ -16,10 +20,6 @@ namespace pipeline {
 const uint8_t MAX_LOADS = 32;
 const uint8_t MAX_STORES = 32;
 const uint8_t MAX_COMBINED = 64;
-
-// TODO: When the associated requestWrite(...) gets moved into the LSQ's tick()
-// functionality, we need to check the state of requestStoreQueue_ and calling
-// of requestWrite(...) in a vareity of tests
 
 class MockForwardOperandsHandler {
  public:
@@ -35,21 +35,24 @@ class LoadStoreQueueTest : public ::testing::TestWithParam<bool> {
         addressesSpan({addresses.data(), addresses.size()}),
         data({RegisterValue(static_cast<uint8_t>(1))}),
         dataSpan({data.data(), data.size()}),
-        memory{},
-        loadUop(new MockInstruction),
-        loadUop2(new MockInstruction),
-        storeUop(new MockInstruction),
-        storeUop2(new MockInstruction),
-        loadStoreUop(new MockInstruction),
+        loadUop(new NiceMock<MockInstruction>()),
+        loadUop2(new NiceMock<MockInstruction>()),
+        storeUop(new NiceMock<MockInstruction>()),
+        storeUop2(new NiceMock<MockInstruction>()),
+        loadStoreUop(new NiceMock<MockInstruction>()),
         loadUopPtr(loadUop),
         loadUopPtr2(loadUop2),
         storeUopPtr(storeUop),
         storeUopPtr2(storeUop2),
-        loadStoreUopPtr(loadStoreUop) {
+        loadStoreUopPtr(loadStoreUop),
+        mmu(std::make_shared<NiceMock<MockMMU>>()) {
     // Set up sensible return values for the load uop
     ON_CALL(*loadUop, isLoad()).WillByDefault(Return(true));
     ON_CALL(*loadUop, getGeneratedAddresses())
         .WillByDefault(Return(addressesSpan));
+    loadUop->setDataPending(1);
+    loadUop2->setDataPending(1);
+    loadStoreUop->setDataPending(1);
 
     // Set up sensible return values for the store uop
     ON_CALL(*storeUop, isStoreAddress()).WillByDefault(Return(true));
@@ -60,32 +63,24 @@ class LoadStoreQueueTest : public ::testing::TestWithParam<bool> {
   }
 
  protected:
-  LoadStoreQueue getQueue(bool exclusive = false,
-                          uint16_t loadBandwidth = UINT16_MAX,
-                          uint16_t storeBandwidth = UINT16_MAX,
-                          uint16_t permittedRequests = UINT16_MAX,
-                          uint16_t permittedLoads = UINT16_MAX,
-                          uint16_t permittedStores = UINT16_MAX) {
+  LoadStoreQueue getQueue() {
     if (GetParam()) {
       // Combined queue
       return LoadStoreQueue(
-          MAX_COMBINED, dataMemory,
-          {completionSlots.data(), completionSlots.size()},
+          MAX_COMBINED, mmu, {completionSlots.data(), completionSlots.size()},
           [this](auto registers, auto values) {
             forwardOperandsHandler.forwardOperands(registers, values);
           },
-          [](auto uop) {}, exclusive, loadBandwidth, storeBandwidth,
-          permittedRequests, permittedLoads, permittedStores);
+          [this](auto uop) { raisedExceptions.push_back(uop); });
     } else {
       // Split queue
       return LoadStoreQueue(
-          MAX_LOADS, MAX_STORES, dataMemory,
+          MAX_LOADS, MAX_STORES, mmu,
           {completionSlots.data(), completionSlots.size()},
           [this](auto registers, auto values) {
             forwardOperandsHandler.forwardOperands(registers, values);
           },
-          [](auto uop) {}, exclusive, loadBandwidth, storeBandwidth,
-          permittedRequests, permittedLoads, permittedStores);
+          [this](auto uop) { raisedExceptions.push_back(uop); });
     }
   }
 
@@ -129,29 +124,33 @@ class LoadStoreQueueTest : public ::testing::TestWithParam<bool> {
   std::vector<RegisterValue> data;
   span<const RegisterValue> dataSpan;
 
-  char memory[1024];
-
-  MockInstruction* loadUop;
-  MockInstruction* loadUop2;
-  MockInstruction* storeUop;
-  MockInstruction* storeUop2;
-  MockInstruction* loadStoreUop;
+  NiceMock<MockInstruction>* loadUop;
+  NiceMock<MockInstruction>* loadUop2;
+  NiceMock<MockInstruction>* storeUop;
+  NiceMock<MockInstruction>* storeUop2;
+  NiceMock<MockInstruction>* loadStoreUop;
 
   std::shared_ptr<Instruction> loadUopPtr;
   std::shared_ptr<Instruction> loadUopPtr2;
-  std::shared_ptr<MockInstruction> storeUopPtr;
-  std::shared_ptr<MockInstruction> storeUopPtr2;
-  std::shared_ptr<MockInstruction> loadStoreUopPtr;
+  std::shared_ptr<Instruction> storeUopPtr;
+  std::shared_ptr<Instruction> storeUopPtr2;
+  std::shared_ptr<Instruction> loadStoreUopPtr;
 
-  MockForwardOperandsHandler forwardOperandsHandler;
+  NiceMock<MockForwardOperandsHandler> forwardOperandsHandler;
 
-  MockMemoryInterface dataMemory;
+  // The MMU base class reads the config, so it must be initialised first
+  ConfigInit configInit = ConfigInit(config::ISA::AArch64, "");
+
+  std::shared_ptr<NiceMock<MockMMU>> mmu;
+
+  // Instructions passed to the queue's raiseException callback
+  std::vector<std::shared_ptr<Instruction>> raisedExceptions;
 };
 
 // Test that a split queue can be constructed correctly
 TEST_F(LoadStoreQueueTest, SplitQueue) {
   LoadStoreQueue queue = LoadStoreQueue(
-      MAX_LOADS, MAX_STORES, dataMemory, {nullptr, 0},
+      MAX_LOADS, MAX_STORES, mmu, {nullptr, 0},
       [](auto registers, auto values) {}, [](auto uop) {});
 
   EXPECT_EQ(queue.isCombined(), false);
@@ -163,8 +162,8 @@ TEST_F(LoadStoreQueueTest, SplitQueue) {
 // Test that a combined queue can be constructed correctly
 TEST_F(LoadStoreQueueTest, CombinedQueue) {
   LoadStoreQueue queue = LoadStoreQueue(
-      MAX_COMBINED, dataMemory, {nullptr, 0},
-      [](auto registers, auto values) {}, [](auto uop) {});
+      MAX_COMBINED, mmu, {nullptr, 0}, [](auto registers, auto values) {},
+      [](auto uop) {});
 
   EXPECT_EQ(queue.isCombined(), true);
   EXPECT_EQ(queue.getLoadQueueSpace(), MAX_COMBINED);
@@ -218,8 +217,6 @@ TEST_P(LoadStoreQueueTest, AddStore) {
 TEST_P(LoadStoreQueueTest, PurgeFlushedLoad) {
   auto queue = getQueue();
   auto initialLoadSpace = queue.getLoadQueueSpace();
-  memory::MemoryReadResult completedRead = {addresses[0], data[0], 1};
-  span<memory::MemoryReadResult> completedReads = {&completedRead, 1};
 
   // Set load instruction attributes
   loadUop->setSequenceId(0);
@@ -233,6 +230,7 @@ TEST_P(LoadStoreQueueTest, PurgeFlushedLoad) {
   EXPECT_CALL(*loadUop2, getGeneratedAddresses())
       .Times(AtLeast(1))
       .WillRepeatedly(Return(addressesSpan));
+  EXPECT_CALL(*loadUop, execute()).Times(0);
 
   // Add loads to LSQ
   queue.addLoad(loadUopPtr);
@@ -242,8 +240,10 @@ TEST_P(LoadStoreQueueTest, PurgeFlushedLoad) {
   // requestLoadQueue_/requestedLoads_ and expect a memory access to be
   // performed
   queue.startLoad(loadUopPtr);
-  EXPECT_CALL(dataMemory, requestRead(addresses[0], 0)).Times(1);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
   queue.tick();
+
+  loadUop->setDataPending(0);
 
   // Start the second load so that its accesses can be added to
   // requestLoadQueue_/requestedLoads_ but flush it before it can perform a
@@ -255,9 +255,7 @@ TEST_P(LoadStoreQueueTest, PurgeFlushedLoad) {
 
   // Expect no activity regarding memory accesses or the passing of the load
   // instruction to the output buffer
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
-  EXPECT_CALL(dataMemory, getCompletedReads())
-      .WillRepeatedly(Return(completedReads));
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr2)).Times(0);
   queue.tick();
 
   EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
@@ -281,9 +279,6 @@ TEST_P(LoadStoreQueueTest, Load) {
   loadUop->setSequenceId(1);
   auto queue = getQueue();
 
-  memory::MemoryReadResult completedRead = {addresses[0], data[0], 1};
-  span<memory::MemoryReadResult> completedReads = {&completedRead, 1};
-
   // Set load instruction attributes
   EXPECT_CALL(*loadUop, getGeneratedAddresses())
       .Times(AtLeast(1))
@@ -294,24 +289,25 @@ TEST_P(LoadStoreQueueTest, Load) {
   queue.addLoad(loadUopPtr);
   queue.startLoad(loadUopPtr);
 
-  // Given 3 cycle latency, no requests should occur in the first two ticks of
-  // the LSQ
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
+
   queue.tick();
   queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), nullptr);
 
   // Check that a read request is made to the memory interface
-  EXPECT_CALL(dataMemory, requestRead(addresses[0], _)).Times(1);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
 
-  // Expect a check against finished reads and return the result
-  EXPECT_CALL(dataMemory, getCompletedReads())
-      .WillRepeatedly(Return(completedReads));
+  queue.tick();
+  queue.tick();
 
-  // Check that the LSQ supplies the right data to the instruction
-  EXPECT_CALL(*loadUop,
-              supplyData(addresses[0].vaddr,
-                         Property(&RegisterValue::get<uint8_t>, data[0])))
-      .Times(1);
+  // Request should not complete while instruction does not have all data
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), nullptr);
+
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+
+  loadUop->setDataPending(0);
 
   // Tick the queue to complete the load
   queue.tick();
@@ -332,7 +328,7 @@ TEST_P(LoadStoreQueueTest, LoadWithNoAddresses) {
 
   // Check that a read request isn't made to the memory interface but the load
   // completes in the LSQ
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(0);
   EXPECT_CALL(*loadUop, execute()).Times(1);
 
   queue.addLoad(loadUopPtr);
@@ -358,6 +354,70 @@ TEST_P(LoadStoreQueueTest, CommitLoad) {
   EXPECT_EQ(queue.getLoadQueueSpace(), initialLoadSpace);
 }
 
+// Tests that a load whose every target is forwarded from an older store is not
+// sent to memory, and completes when the store commits
+TEST_P(LoadStoreQueueTest, FullyForwardedLoadNotSentToMemory) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  // The load reads exactly the bytes the store writes
+  std::vector<memory::MemoryAccessTarget> sameAddresses = {{1, 1}};
+  span<const memory::MemoryAccessTarget> sameAddressesSpan = {
+      sameAddresses.data(), sameAddresses.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(sameAddressesSpan));
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(sameAddressesSpan));
+
+  loadUop->delegateExecute();
+  loadUop->delegateSupplyData();
+
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  // Nothing is left to request from memory
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  // The store's commit forwards the data and completes the load
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.commitStore(storeUopPtr);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// Tests that a load which raises an exception when executed is passed to the
+// exception handler rather than to writeback
+TEST_P(LoadStoreQueueTest, LoadException) {
+  auto queue = getQueue();
+  loadUop->setSequenceId(1);
+
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
+  queue.tick();
+  EXPECT_TRUE(raisedExceptions.empty());
+
+  // The MMU supplies the data, and executing the load raises an exception
+  loadUop->setDataPending(0);
+  loadUop->setExceptionEncountered(true);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.tick();
+
+  ASSERT_EQ(raisedExceptions.size(), 1);
+  EXPECT_EQ(raisedExceptions[0].get(), loadUop);
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
 // Tests that a queue can perform a store
 TEST_P(LoadStoreQueueTest, Store) {
   auto queue = getQueue();
@@ -378,9 +438,11 @@ TEST_P(LoadStoreQueueTest, Store) {
   queue.supplyStoreData(storeUopPtr);
 
   // Check that a write request is sent to the memory interface
-  EXPECT_CALL(dataMemory,
-              requestWrite(addresses[0],
-                           Property(&RegisterValue::get<uint8_t>, data[0])))
+  EXPECT_CALL(
+      *mmu, requestWrite(storeUopPtr, Truly([&](span<const RegisterValue> d) {
+                           return d.size() == 1 &&
+                                  d[0].get<uint8_t>() == data[0].get<uint8_t>();
+                         })))
       .Times(1);
 
   queue.commitStore(storeUopPtr);
@@ -391,14 +453,33 @@ TEST_P(LoadStoreQueueTest, Store) {
   EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
 }
 
+TEST_P(LoadStoreQueueTest, StoreNoAddresses) {
+  auto queue = getQueue();
+  auto initialStoreSpace = queue.getStoreQueueSpace();
+
+  // Set store instruction attributes
+  storeUop->setSequenceId(1);
+  storeUop->setInstructionId(1);
+
+  EXPECT_CALL(*storeUop, getGeneratedAddresses())
+      .Times(AtLeast(1))
+      .WillRepeatedly(Return(span<const memory::MemoryAccessTarget>{}));
+  EXPECT_CALL(*storeUop, getData()).Times(0);
+
+  // A store with no addresses must not be sent to the MMU
+  EXPECT_CALL(*mmu, requestWrite(_, _)).Times(0);
+
+  queue.addStore(storeUopPtr);
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace - 1);
+  EXPECT_EQ(queue.commitStore(storeUopPtr), false);
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
+}
+
 // Tests that a queue can perform a load-store operation
 TEST_P(LoadStoreQueueTest, LoadStore) {
   auto queue = getQueue();
   auto initialLoadSpace = queue.getLoadQueueSpace();
   auto initialStoreSpace = queue.getStoreQueueSpace();
-
-  memory::MemoryReadResult completedRead = {addresses[0], data[0], 1};
-  span<memory::MemoryReadResult> completedReads = {&completedRead, 1};
 
   // Set load-store instruction attributes
   loadStoreUop->setSequenceId(1);
@@ -424,26 +505,30 @@ TEST_P(LoadStoreQueueTest, LoadStore) {
   queue.startLoad(loadStoreUopPtr);
 
   // Check that a read request is made to the memory interface
-  EXPECT_CALL(dataMemory, requestRead(addresses[0], _)).Times(1);
+  EXPECT_CALL(*mmu, requestRead(loadStoreUopPtr)).Times(1);
 
-  // Expect a check against finished reads and return the result
-  EXPECT_CALL(dataMemory, getCompletedReads())
-      .WillRepeatedly(Return(completedReads));
+  EXPECT_CALL(*loadStoreUop, execute()).Times(0);
 
-  // Check that the LSQ supplies the right data to the instruction
-  EXPECT_CALL(*loadStoreUop,
-              supplyData(addresses[0].vaddr,
-                         Property(&RegisterValue::get<uint8_t>, data[0])))
-      .Times(1);
+  queue.tick();
+
+  loadStoreUop->setDataPending(0);
+
+  // Check that the load-store is committed after the store data is supplied
+  EXPECT_CALL(*loadStoreUop, execute()).Times(1);
+
+  queue.tick();
 
   // Tick the queue to complete the load portion of the load-store
   queue.tick();
   EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadStoreUop);
 
   // Check that a write request is sent to the memory interface
-  EXPECT_CALL(dataMemory,
-              requestWrite(addresses[0],
-                           Property(&RegisterValue::get<uint8_t>, data[0])))
+  EXPECT_CALL(
+      *mmu,
+      requestWrite(loadStoreUopPtr, Truly([&](span<const RegisterValue> d) {
+                     return d.size() == 1 &&
+                            d[0].get<uint8_t>() == data[0].get<uint8_t>();
+                   })))
       .Times(1);
 
   // Commit both potions of the load-store
@@ -453,234 +538,6 @@ TEST_P(LoadStoreQueueTest, LoadStore) {
   // Check the load-store was removed
   EXPECT_EQ(queue.getLoadQueueSpace(), initialLoadSpace);
   EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
-}
-
-// Tests that bandwidth restrictions are adhered to in a non-exclusive LSQ
-TEST_P(LoadStoreQueueTest, NonExclusiveBandwidthRestriction) {
-  auto queue = getQueue(false, 3, 3);
-
-  // Set instruction attributes
-  loadUop->setSequenceId(0);
-  loadUop->setInstructionId(0);
-  storeUop->setSequenceId(1);
-  storeUop->setInstructionId(1);
-  loadUop2->setSequenceId(2);
-  loadUop2->setInstructionId(2);
-
-  std::vector<memory::MemoryAccessTarget> multipleAddresses = {{1, 2}, {2, 2}};
-  span<const memory::MemoryAccessTarget> multipleAddressesSpan = {
-      multipleAddresses.data(), multipleAddresses.size()};
-  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01),
-                                          static_cast<uint8_t>(0x10)};
-  span<const RegisterValue> storeDataSpan = {storeData.data(),
-                                             storeData.size()};
-
-  EXPECT_CALL(*loadUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*loadUop2, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getData())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(storeDataSpan));
-
-  // Add instructions to LSQ and register their accesses to be processed in the
-  // tick() function
-  queue.addLoad(loadUopPtr);
-  queue.addLoad(loadUopPtr2);
-  queue.startLoad(loadUopPtr);
-  queue.startLoad(loadUopPtr2);
-  queue.addStore(storeUopPtr);
-  queue.supplyStoreData(storeUopPtr);
-  queue.commitStore(storeUopPtr);
-
-  // Set expectations for tick logic based on set restrictions. Only 2 bytes of
-  // read and 2 bytes of write accesses should be processed per cycle (in this
-  // case that translates to one of the two addresses each uop has to handle).
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 2)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 2)).Times(1);
-  queue.tick();
-}
-
-// Tests that bandwidth restrictions are adhered to in an exclusive LSQ
-TEST_P(LoadStoreQueueTest, ExclusiveBandwidthRestriction) {
-  auto queue = getQueue(true, 3, 3);
-
-  // Set instruction attributes
-  loadUop->setSequenceId(0);
-  loadUop->setInstructionId(0);
-  storeUop->setSequenceId(1);
-  storeUop->setInstructionId(1);
-  loadUop2->setSequenceId(2);
-  loadUop2->setInstructionId(2);
-
-  std::vector<memory::MemoryAccessTarget> multipleAddresses = {{1, 2}, {2, 2}};
-  span<const memory::MemoryAccessTarget> multipleAddressesSpan = {
-      multipleAddresses.data(), multipleAddresses.size()};
-  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01),
-                                          static_cast<uint8_t>(0x10)};
-  span<const RegisterValue> storeDataSpan = {storeData.data(),
-                                             storeData.size()};
-
-  EXPECT_CALL(*loadUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*loadUop2, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getData())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(storeDataSpan));
-
-  // Add instructions to LSQ and register their accesses to be processed in the
-  // tick() function
-  queue.addLoad(loadUopPtr);
-  queue.addLoad(loadUopPtr2);
-  queue.startLoad(loadUopPtr);
-  queue.startLoad(loadUopPtr2);
-  queue.addStore(storeUopPtr);
-  queue.supplyStoreData(storeUopPtr);
-  queue.commitStore(storeUopPtr);
-
-  // Set expectations for tick logic based on set restrictions. Only 2 bytes of
-  // read and 2 bytes of write accesses should be processed per cycle (in this
-  // case that translates to one of the two addresses each uop has to handle).
-  // However, there cannot be an overlap between load and store bandwidth usage
-  // per cycle due to the LSQ being exclusive
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 2)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 2)).Times(1);
-  queue.tick();
-}
-
-// Tests that request restrictions are adhered to in a non-exclusive LSQ
-TEST_P(LoadStoreQueueTest, NonExclusiveRequestsRestriction) {
-  auto queue = getQueue(false, UINT16_MAX, UINT16_MAX, 2, 2, 1);
-
-  // Set instruction attributes
-  loadUop->setSequenceId(0);
-  loadUop->setInstructionId(0);
-  storeUop->setSequenceId(1);
-  storeUop->setInstructionId(1);
-  loadUop2->setSequenceId(2);
-  loadUop2->setInstructionId(2);
-
-  std::vector<memory::MemoryAccessTarget> multipleAddresses = {{1, 2}, {2, 2}};
-  span<const memory::MemoryAccessTarget> multipleAddressesSpan = {
-      multipleAddresses.data(), multipleAddresses.size()};
-  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01),
-                                          static_cast<uint8_t>(0x10)};
-  span<const RegisterValue> storeDataSpan = {storeData.data(),
-                                             storeData.size()};
-
-  EXPECT_CALL(*loadUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*loadUop2, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getData())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(storeDataSpan));
-
-  // Add instructions to LSQ and register their accesses to be processed in the
-  // tick() function
-  queue.addLoad(loadUopPtr);
-  queue.addLoad(loadUopPtr2);
-  queue.startLoad(loadUopPtr);
-  queue.startLoad(loadUopPtr2);
-  queue.addStore(storeUopPtr);
-  queue.supplyStoreData(storeUopPtr);
-  queue.commitStore(storeUopPtr);
-
-  // Set expectations for tick logic based on set restrictions. Either 2 reads
-  // or 1 read and 1 write should be processed per cycle
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(1);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 2)).Times(2);
-  queue.tick();
-}
-
-// Tests that request restrictions are adhered to in an exclusive LSQ
-TEST_P(LoadStoreQueueTest, ExclusiveRequestsRestriction) {
-  auto queue = getQueue(true, UINT16_MAX, UINT16_MAX, 3, 2, 1);
-
-  // Set instruction attributes
-  loadUop->setSequenceId(0);
-  loadUop->setInstructionId(0);
-  storeUop->setSequenceId(1);
-  storeUop->setInstructionId(1);
-  loadUop2->setSequenceId(2);
-  loadUop2->setInstructionId(2);
-
-  std::vector<memory::MemoryAccessTarget> multipleAddresses = {{1, 2}, {2, 2}};
-  span<const memory::MemoryAccessTarget> multipleAddressesSpan = {
-      multipleAddresses.data(), multipleAddresses.size()};
-  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01),
-                                          static_cast<uint8_t>(0x10)};
-  span<const RegisterValue> storeDataSpan = {storeData.data(),
-                                             storeData.size()};
-
-  EXPECT_CALL(*loadUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*loadUop2, getGeneratedAddresses())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(multipleAddressesSpan));
-  EXPECT_CALL(*storeUop, getData())
-      .Times(AtLeast(1))
-      .WillRepeatedly(Return(storeDataSpan));
-
-  // Add instructions to LSQ and register their accesses to be processed in the
-  // tick() function
-  queue.addLoad(loadUopPtr);
-  queue.addLoad(loadUopPtr2);
-  queue.startLoad(loadUopPtr);
-  queue.startLoad(loadUopPtr2);
-  queue.addStore(storeUopPtr);
-  queue.supplyStoreData(storeUopPtr);
-  queue.commitStore(storeUopPtr);
-
-  // Set expectations for tick logic based on set restrictions. Only 2 reads and
-  // 1 write should be processed per cycle. However, there cannot be an overlap
-  // between load and store requests being processed in a single cycle due to
-  // the LSQ being exclusive.
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 0)).Times(2);
-  queue.tick();
-  EXPECT_CALL(dataMemory, requestRead(_, 2)).Times(2);
-  queue.tick();
 }
 
 // Tests that committing a store will correctly detect a direct memory order
@@ -835,7 +692,7 @@ TEST_P(LoadStoreQueueTest, FlushDuringConfliction) {
   EXPECT_EQ(violation, false);
 
   // No read requests as loads have been flushed
-  EXPECT_CALL(dataMemory, requestRead(_, _)).Times(0);
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
 
   queue.tick();
 }
@@ -851,6 +708,9 @@ TEST_P(LoadStoreQueueTest, SupplyDataToConfliction) {
   storeUop->setInstructionId(0);
   loadUop->setSequenceId(1);
   loadUop->setInstructionId(1);
+  loadUop->delegateExecute();
+  loadUop->delegateSupplyData();
+  loadUop->setDataPending(3);
 
   std::vector<memory::MemoryAccessTarget> storeAddresses = {{1, 1}, {2, 1}};
   span<const memory::MemoryAccessTarget> storeAddressesSpan = {
@@ -886,19 +746,84 @@ TEST_P(LoadStoreQueueTest, SupplyDataToConfliction) {
   // Start the load so the confliction can be registered
   queue.startLoad(loadUopPtr);
 
-  // Two of the accesses don't exactly conflict so they should generate memory
-  // accesses
-  EXPECT_CALL(dataMemory, requestRead(loadAddresses[1], 1)).Times(1);
-  EXPECT_CALL(dataMemory, requestRead(loadAddresses[2], 1)).Times(1);
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
   queue.tick();
+
+  loadUop->setDataPending(1);
 
   // The one access which does exactly conflict with a store access should get
   // its data supplied on the store's commitment
+  EXPECT_CALL(*loadUop, execute()).Times(1);
   EXPECT_CALL(*loadUop,
               supplyData(loadAddresses[0].vaddr,
                          Property(&RegisterValue::get<uint8_t>, storeData[0])))
       .Times(1);
   queue.commitStore(storeUopPtr);
+
+  queue.tick();
+}
+
+// Tests that a load which completed from memory before a conflicting store
+// commits is not executed again when the store forwards its data
+TEST_P(LoadStoreQueueTest, ConflictedLoadCompletedBeforeStoreCommit) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  std::vector<memory::MemoryAccessTarget> storeAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
+      storeAddresses.data(), storeAddresses.size()};
+  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01),
+                                          static_cast<uint8_t>(0x10)};
+  span<const RegisterValue> storeDataSpan = {storeData.data(),
+                                             storeData.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan));
+  ON_CALL(*storeUop, getData()).WillByDefault(Return(storeDataSpan));
+
+  // {1, 1} conflicts exactly with the store, so it waits for forwarding; the
+  // other two targets are requested from memory
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {
+      {1, 1}, {2, 2}, {3, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  // execute() sets executed_ like a real instruction. supplyData() is left
+  // un-delegated: a real instruction ignores data for a target it already
+  // has, so it must not decrement dataPending_ here.
+  loadUop->delegateExecute();
+  loadUop->setDataPending(3);
+
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  // The load is sent to memory
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
+  queue.tick();
+
+  // The MMU fills every target (including the conflicting one), so the poll
+  // completes the load before the store commits
+  loadUop->setDataPending(0);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+  completionSlots[0].getTailSlots()[0] = nullptr;
+
+  // Committing the store must not forward to, or execute, the completed load
+  EXPECT_CALL(*loadUop, supplyData(_, _)).Times(0);
+  queue.commitStore(storeUopPtr);
+
+  // ...nor pass it to writeback a second time
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
 }
 
 INSTANTIATE_TEST_SUITE_P(LoadStoreQueueTests, LoadStoreQueueTest,

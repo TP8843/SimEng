@@ -6,6 +6,8 @@
 #include <iostream>
 #include <list>
 
+#include "simeng/memory/MMU.hh"
+
 namespace simeng {
 namespace pipeline {
 
@@ -18,48 +20,30 @@ bool requestsOverlap(memory::MemoryAccessTarget a,
 }
 
 LoadStoreQueue::LoadStoreQueue(
-    unsigned int maxCombinedSpace, memory::MemoryInterface& memory,
+    unsigned int maxCombinedSpace, std::shared_ptr<memory::MMU> mmu,
     span<PipelineBuffer<std::shared_ptr<Instruction>>> completionSlots,
     std::function<void(span<Register>, span<RegisterValue>)> forwardOperands,
-    std::function<void(const std::shared_ptr<Instruction>&)> raiseException,
-    bool exclusive, uint16_t loadBandwidth, uint16_t storeBandwidth,
-    uint16_t permittedRequests, uint16_t permittedLoads,
-    uint16_t permittedStores)
+    std::function<void(const std::shared_ptr<Instruction>&)> raiseException)
     : completionSlots_(completionSlots),
       forwardOperands_(forwardOperands),
       raiseException_(raiseException),
       maxCombinedSpace_(maxCombinedSpace),
       combined_(true),
-      memory_(memory),
-      exclusive_(exclusive),
-      loadBandwidth_(loadBandwidth),
-      storeBandwidth_(storeBandwidth),
-      totalLimit_(permittedRequests),
-      // Set per-cycle limits for each request type
-      reqLimits_{permittedLoads, permittedStores} {}
+      mmu_(mmu) {}
 
 LoadStoreQueue::LoadStoreQueue(
     unsigned int maxLoadQueueSpace, unsigned int maxStoreQueueSpace,
-    memory::MemoryInterface& memory,
+    std::shared_ptr<memory::MMU> mmu,
     span<PipelineBuffer<std::shared_ptr<Instruction>>> completionSlots,
     std::function<void(span<Register>, span<RegisterValue>)> forwardOperands,
-    std::function<void(const std::shared_ptr<Instruction>&)> raiseException,
-    bool exclusive, uint16_t loadBandwidth, uint16_t storeBandwidth,
-    uint16_t permittedRequests, uint16_t permittedLoads,
-    uint16_t permittedStores)
+    std::function<void(const std::shared_ptr<Instruction>&)> raiseException)
     : completionSlots_(completionSlots),
       forwardOperands_(forwardOperands),
       raiseException_(raiseException),
       maxLoadQueueSpace_(maxLoadQueueSpace),
       maxStoreQueueSpace_(maxStoreQueueSpace),
       combined_(false),
-      memory_(memory),
-      exclusive_(exclusive),
-      loadBandwidth_(loadBandwidth),
-      storeBandwidth_(storeBandwidth),
-      totalLimit_(permittedRequests),
-      // Set per-cycle limits for each request type
-      reqLimits_{permittedLoads, permittedStores} {}
+      mmu_(mmu) {}
 
 unsigned int LoadStoreQueue::getLoadQueueSpace() const {
   if (combined_) {
@@ -208,23 +192,14 @@ bool LoadStoreQueue::commitStore(const std::shared_ptr<Instruction>& uop) {
   const auto& addresses = uop->getGeneratedAddresses();
   span<const simeng::RegisterValue> data = storeQueue_.front().second;
 
-  // Early exit if there's no addresses to process
   if (addresses.size() == 0) {
     storeQueue_.pop_front();
     return false;
   }
 
-  requestStoreQueue_[tickCounter_ + uop->getLSQLatency()].push_back({{}, uop});
   // Submit request write to memory interface early as the architectural state
   // considers the store to be retired and thus its operation complete
-  for (size_t i = 0; i < addresses.size(); i++) {
-    memory_.requestWrite(addresses[i], data[i]);
-    // Still add addresses to requestQueue_ to ensure contention of resources is
-    // correctly simulated
-    requestStoreQueue_[tickCounter_ + uop->getLSQLatency()]
-        .back()
-        .reqAddresses.push(addresses[i]);
-  }
+  mmu_->requestWrite(uop, data);
 
   // Check all loads that have requested memory
   violatingLoad_ = nullptr;
@@ -258,6 +233,7 @@ bool LoadStoreQueue::commitStore(const std::shared_ptr<Instruction>& uop) {
       if (itAddr != itSt->second.end()) {
         for (const auto& pair : itAddr->second) {
           const auto& load = pair.first;
+          if (load->hasExecuted()) continue;
           load->supplyData(addresses[i].vaddr,
                            data[i].zeroExtend(
                                std::min(pair.second, (uint16_t)data[i].size()),
@@ -362,179 +338,52 @@ void LoadStoreQueue::purgeFlushed() {
       itLdReq++;
     }
   }
-  auto itStReq = requestStoreQueue_.begin();
-  while (itStReq != requestStoreQueue_.end()) {
-    auto itInsn = itStReq->second.begin();
-    while (itInsn != itStReq->second.end()) {
-      if (itInsn->insn->isFlushed()) {
-        itInsn = itStReq->second.erase(itInsn);
-      } else {
-        itInsn++;
-      }
-    }
-    if (itStReq->second.size() == 0) {
-      itStReq = requestStoreQueue_.erase(itStReq);
+
+  auto it = sentLoads_.begin();
+  while (it != sentLoads_.end()) {
+    if ((*it)->isFlushed()) {
+      it = sentLoads_.erase(it);
     } else {
-      itStReq++;
+      ++it;
     }
   }
 }
 
 void LoadStoreQueue::tick() {
   tickCounter_++;
-  // Send memory requests adhering to set bandwidth and number of permitted
-  // requests per cycle
-  // Index 0: loads, index 1: stores
-  std::array<uint16_t, 2> reqCounts = {0, 0};
-  std::array<uint64_t, 2> dataTransferred = {0, 0};
-  std::array<bool, 2> exceededLimits = {false, false};
-  auto itLoad = requestLoadQueue_.begin();
-  auto itStore = requestStoreQueue_.begin();
-  while (requestLoadQueue_.size() + requestStoreQueue_.size() > 0) {
-    // Choose which request type to schedule next
-    bool chooseLoad = false;
-    std::pair<bool, uint64_t> earliestLoad;
-    std::pair<bool, uint64_t> earliestStore;
-    // Determine if a load request can be scheduled
-    if (requestLoadQueue_.size() == 0 || exceededLimits[accessType::LOAD]) {
-      earliestLoad = {false, 0};
-    } else {
-      earliestLoad = {true, itLoad->first};
+
+  // Send loads whose LSQ latency has elapsed
+  while (!requestLoadQueue_.empty() &&
+         requestLoadQueue_.begin()->first <= tickCounter_) {
+    for (auto& entry : requestLoadQueue_.begin()->second) {
+      if (entry.reqAddresses.empty())
+        continue;                     // fully forwarded, waits for commitStore
+      mmu_->requestRead(entry.insn);  // TODO(step 4): handle refusals/WAITING
+      sentLoads_.push_back(entry.insn);
     }
-    // Determine if a store request can be scheduled
-    if (requestStoreQueue_.size() == 0 || exceededLimits[accessType::STORE]) {
-      earliestStore = {false, 0};
-    } else {
-      earliestStore = {true, itStore->first};
-    }
-    // Choose between available requests favouring those constructed earlier
-    // (store requests on a tie)
-    if (earliestLoad.first) {
-      chooseLoad = !(earliestStore.first &&
-                     (earliestLoad.second >= earliestStore.second));
-    } else if (!earliestStore.first) {
-      break;
-    }
-
-    // Get next request to schedule
-    auto& itReq = chooseLoad ? itLoad : itStore;
-    auto itInsn = itReq->second.begin();
-    auto bandwidth = chooseLoad ? loadBandwidth_ : storeBandwidth_;
-
-    // Check if earliest request is ready
-    if (itReq->first <= tickCounter_) {
-      // Identify request type
-      uint8_t isStore = 0;
-      if (!chooseLoad) {
-        isStore = 1;
-      }
-      // If LSQ only allows one type of request within a cycle, prevent other
-      // type from being scheduled
-      if (exclusive_) exceededLimits[!isStore] = true;
-
-      // Iterate over requests ready this cycle
-      while (itInsn != itReq->second.end()) {
-        // Schedule requests from the queue of addresses in
-        // request[Load|Store]Queue_ entry
-        auto& addressQueue = itInsn->reqAddresses;
-        while (addressQueue.size()) {
-          const simeng::memory::MemoryAccessTarget req =
-              addressQueue.front();  // Speculatively increment count of this
-                                     // request type
-          reqCounts[isStore]++;
-
-          // Ensure the limit on the number of permitted operations is adhered
-          // to
-          if (reqCounts[isStore] + reqCounts[!isStore] > totalLimit_) {
-            // No more requests can be scheduled this cycle
-            exceededLimits = {true, true};
-            itInsn = itReq->second.end();
-            break;
-          } else if (reqCounts[isStore] > reqLimits_[isStore]) {
-            // No more requests of this type can be scheduled this cycle
-            exceededLimits[isStore] = true;
-            // Remove speculative increment to ensure it doesn't count for
-            // comparisons against the totalLimit_
-            reqCounts[isStore]--;
-            itInsn = itReq->second.end();
-            break;
-          }
-
-          // Ensure the limit on the data transferred per cycle is adhered to
-          assert(req.size <= bandwidth &&
-                 "Individual memory request from LoadStoreQueue exceeds L1 "
-                 "bandwidth set and thus will never be submitted");
-          dataTransferred[isStore] += req.size;
-          if (dataTransferred[isStore] > bandwidth) {
-            // No more requests can be scheduled this cycle
-            exceededLimits[isStore] = true;
-            itInsn = itReq->second.end();
-            break;
-          }
-
-          // Request a read from the memory interface if the requestQueue_
-          // entry represents a read
-          if (!isStore) {
-            memory_.requestRead(req, itInsn->insn->getSequenceId());
-          }
-
-          // Remove processed address from queue
-          addressQueue.pop();
-        }
-        // Remove entry from vector if all of its requests have been
-        // scheduled
-        if (addressQueue.size() == 0) {
-          itInsn = itReq->second.erase(itInsn);
-        }
-      }
-
-      // If all uops for currently selected cycle in request[Load|Store]Queue_
-      // have been scheduled, erase entry
-      if (itReq->second.size() == 0) {
-        if (chooseLoad) {
-          itReq = requestLoadQueue_.erase(itReq);
-        } else {
-          itReq = requestStoreQueue_.erase(itReq);
-        }
-      }
-    } else {
-      break;
-    }
+    requestLoadQueue_.erase(requestLoadQueue_.begin());
   }
 
-  // Process completed read requests
-  for (const auto& response : memory_.getCompletedReads()) {
-    const auto& address = response.target.vaddr;
-    const auto& data = response.data;
-
-    // TODO: Detect and handle non-fatal faults (e.g. page fault)
-
-    // Find instruction that requested the memory read
-    const auto& itr = requestedLoads_.find(response.requestId);
-    if (itr == requestedLoads_.end()) {
+  // Replaces the getCompletedReads() loop: the MMU supplies data into the uop
+  for (auto it = sentLoads_.begin(); it != sentLoads_.end();) {
+    const auto& load = *it;
+    if (load->hasExecuted()) {
+      it = sentLoads_.erase(it);
+      continue;
+    }  // forwarded by commitStore
+    if (!load->hasAllData()) {
+      ++it;
       continue;
     }
-
-    // Supply data to the instruction and execute if it is ready
-    const auto& load = itr->second;
-    load->supplyData(address, data);
-    if (load->hasAllData()) {
-      // This load has completed
-      load->execute();
-
-      if (load->exceptionEncountered()) {
-        // Exception; don't pass load to completedLoads_
-        raiseException_(load);
-        continue;
-      }
-
-      if (load->isStoreData()) {
-        supplyStoreData(load);
-      }
+    load->execute();
+    if (load->exceptionEncountered())
+      raiseException_(load);
+    else {
+      if (load->isStoreData()) supplyStoreData(load);
       completedLoads_.push(load);
     }
+    it = sentLoads_.erase(it);
   }
-  memory_.clearCompletedReads();
 
   // Pop from the front of the completed loads queue and send to writeback
   size_t count = 0;

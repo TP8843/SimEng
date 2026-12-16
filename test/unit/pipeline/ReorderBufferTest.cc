@@ -1,15 +1,15 @@
+#include "../ConfigInit.hh"
 #include "../MockBranchPredictor.hh"
 #include "../MockInstruction.hh"
-#include "../MockMemoryInterface.hh"
+#include "../MockMMU.hh"
 #include "gtest/gtest.h"
 #include "simeng/Instruction.hh"
 #include "simeng/pipeline/LoadStoreQueue.hh"
 #include "simeng/pipeline/ReorderBuffer.hh"
 
-using ::testing::_;
-using ::testing::ElementsAre;
-using ::testing::Property;
+using ::testing::NiceMock;
 using ::testing::Return;
+using ::testing::Truly;
 
 namespace simeng {
 namespace pipeline {
@@ -22,10 +22,10 @@ class MockExceptionHandler {
 class ReorderBufferTest : public testing::Test {
  public:
   ReorderBufferTest()
-      : memory{},
+      : mmu(std::make_shared<NiceMock<MockMMU>>()),
         rat({{8, 32}}, {64}),
         lsq(
-            maxLSQLoads, maxLSQStores, dataMemory, {nullptr, 0},
+            maxLSQLoads, maxLSQStores, mmu, {nullptr, 0},
             [](auto registers, auto values) {}, [](auto uop) {}),
         uop(new MockInstruction),
         uop2(new MockInstruction),
@@ -44,7 +44,10 @@ class ReorderBufferTest : public testing::Test {
   const uint8_t maxLSQStores = 32;
   const uint8_t maxROBSize = 32;
 
-  char memory[1024];
+  // The MMU base class reads the config, so it must be initialised first
+  ConfigInit configInit = ConfigInit(config::ISA::AArch64, "");
+
+  std::shared_ptr<NiceMock<MockMMU>> mmu;
   RegisterAliasTable rat;
   LoadStoreQueue lsq;
   MockBranchPredictor predictor;
@@ -58,8 +61,6 @@ class ReorderBufferTest : public testing::Test {
   std::shared_ptr<Instruction> uopPtr;
   std::shared_ptr<Instruction> uopPtr2;
   std::shared_ptr<Instruction> uopPtr3;
-
-  MockMemoryInterface dataMemory;
 
   ReorderBuffer reorderBuffer;
 
@@ -191,9 +192,10 @@ TEST_F(ReorderBufferTest, CommitStore) {
   uopPtr->setCommitReady();
 
   // Check that the correct value will be written to memory
-  EXPECT_CALL(
-      dataMemory,
-      requestWrite(addresses[0], Property(&RegisterValue::get<uint8_t>, 1)))
+  EXPECT_CALL(*mmu, requestWrite(uopPtr, Truly([](span<const RegisterValue> d) {
+                                   return d.size() == 1 &&
+                                          d[0].get<uint8_t>() == 1;
+                                 })))
       .Times(1);
 
   reorderBuffer.commit(1);
@@ -336,7 +338,7 @@ TEST_F(ReorderBufferTest, violatingLoad) {
 
   EXPECT_CALL(*uop, isStoreAddress()).WillOnce(Return(true));
   EXPECT_CALL(*uop, getGeneratedAddresses()).Times(1);        // in LSQ
-  EXPECT_CALL(dataMemory, requestWrite(strTarget, strData));  // in LSQ
+  EXPECT_CALL(*mmu, requestWrite(uopPtr, strDataSpan));       // in LSQ
   EXPECT_CALL(*uop2, getGeneratedAddresses()).Times(1);       // in LSQ
   unsigned int committed = reorderBuffer.commit(4);
 

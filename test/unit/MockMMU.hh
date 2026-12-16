@@ -16,6 +16,12 @@ class MockMMU : public memory::MMU {
 
   MOCK_METHOD1(requestInstrRead, void(const memory::MemoryAccessTarget&));
 
+  MOCK_METHOD1(requestRead,
+               memory::requestSuccess(const std::shared_ptr<Instruction>&));
+  MOCK_METHOD2(requestWrite,
+               memory::requestSuccess(const std::shared_ptr<Instruction>&,
+                                      span<const RegisterValue>));
+
   MOCK_CONST_METHOD0(getCompletedInstrReads,
                      const span<memory::MemoryReadResult>());
 

@@ -70,14 +70,14 @@ class MMU {
 
   /** Queue a read request. Returns true if there is space for the request.
    * Return false otherwise. */
-  requestSuccess requestRead(const std::shared_ptr<Instruction>& uop);
+  virtual requestSuccess requestRead(const std::shared_ptr<Instruction>& uop);
 
   requestSuccess requestPrefetch(uint64_t vAddr, uint32_t size);
 
   /** Queue a write request. Returns true if there is space for the request.
    * Return false otherwise. */
-  requestSuccess requestWrite(const std::shared_ptr<Instruction>& uop,
-                              span<const RegisterValue> data);
+  virtual requestSuccess requestWrite(const std::shared_ptr<Instruction>& uop,
+                                      span<const RegisterValue> data);
 
   /** Process a write request of `data` to the target location that is not
    * associated to an instruction, or bound band bandwidth limits. */

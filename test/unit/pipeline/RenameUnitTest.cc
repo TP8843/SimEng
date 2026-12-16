@@ -1,8 +1,10 @@
 #include "../MockBranchPredictor.hh"
 #include "../MockInstruction.hh"
-#include "../MockMemoryInterface.hh"
+#include "../MockMMU.hh"
 #include "gtest/gtest.h"
 #include "simeng/pipeline/RenameUnit.hh"
+
+using ::testing::NiceMock;
 
 namespace simeng {
 
@@ -16,9 +18,10 @@ class RenameUnitTest : public testing::Test {
   RenameUnitTest()
       : input(1, nullptr),
         output(1, nullptr),
+        mmu(std::make_shared<NiceMock<MockMMU>>()),
         rat(archRegFileStruct, physRegCounts),
         lsq(
-            lsqQueueSize, lsqQueueSize, memory, completionSlots,
+            lsqQueueSize, lsqQueueSize, mmu, completionSlots,
             [](auto registers, auto values) {}, [](auto insn) {}),
         rob(
             robSize, rat, lsq, [](auto insn) {}, [](auto branchAddr) {},
@@ -50,7 +53,7 @@ class RenameUnitTest : public testing::Test {
   PipelineBuffer<std::shared_ptr<Instruction>> input;
   PipelineBuffer<std::shared_ptr<Instruction>> output;
 
-  MockMemoryInterface memory;
+  std::shared_ptr<memory::MMU> mmu;
   MockBranchPredictor predictor;
   span<PipelineBuffer<std::shared_ptr<Instruction>>> completionSlots;
 

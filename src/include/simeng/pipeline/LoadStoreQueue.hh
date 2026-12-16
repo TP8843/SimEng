@@ -2,19 +2,17 @@
 
 #include <deque>
 #include <functional>
+#include <list>
 #include <map>
 #include <queue>
 #include <unordered_map>
 
 #include "simeng/Instruction.hh"
-#include "simeng/memory/MemoryInterface.hh"
+#include "simeng/memory/MMU.hh"
 #include "simeng/pipeline/PipelineBuffer.hh"
 
 namespace simeng {
 namespace pipeline {
-
-/** The memory access types which are processed. */
-enum accessType { LOAD = 0, STORE };
 
 /** A requestQueue_ entry. */
 struct requestEntry {
@@ -32,30 +30,20 @@ class LoadStoreQueue {
    * for both load and store instructions, supplying completion slots for loads
    * and an operand forwarding handler. */
   LoadStoreQueue(
-      unsigned int maxCombinedSpace, memory::MemoryInterface& memory,
+      unsigned int maxCombinedSpace, std::shared_ptr<memory::MMU> mmu,
       span<PipelineBuffer<std::shared_ptr<Instruction>>> completionSlots,
       std::function<void(span<Register>, span<RegisterValue>)> forwardOperands,
-      std::function<void(const std::shared_ptr<Instruction>&)> raiseException,
-      bool exclusive = false, uint16_t loadBandwidth = UINT16_MAX,
-      uint16_t storeBandwidth = UINT16_MAX,
-      uint16_t permittedRequests = UINT16_MAX,
-      uint16_t permittedLoads = UINT16_MAX,
-      uint16_t permittedStores = UINT16_MAX);
+      std::function<void(const std::shared_ptr<Instruction>&)> raiseException);
 
   /** Constructs a split load/store queue model, simulating discrete queues for
    * load and store instructions, supplying completion slots for loads and an
    * operand forwarding handler. */
   LoadStoreQueue(
       unsigned int maxLoadQueueSpace, unsigned int maxStoreQueueSpace,
-      memory::MemoryInterface& memory,
+      std::shared_ptr<memory::MMU> mmu,
       span<PipelineBuffer<std::shared_ptr<Instruction>>> completionSlots,
       std::function<void(span<Register>, span<RegisterValue>)> forwardOperands,
-      std::function<void(const std::shared_ptr<Instruction>&)> raiseException,
-      bool exclusive = false, uint16_t loadBandwidth = UINT16_MAX,
-      uint16_t storeBandwidth = UINT16_MAX,
-      uint16_t permittedRequests = UINT16_MAX,
-      uint16_t permittedLoads = UINT16_MAX,
-      uint16_t permittedStores = UINT16_MAX);
+      std::function<void(const std::shared_ptr<Instruction>&)> raiseException);
 
   /** Retrieve the available space for load uops. For combined queue this is the
    * total remaining space. */
@@ -149,7 +137,7 @@ class LoadStoreQueue {
   unsigned int getCombinedSpace() const;
 
   /** A pointer to process memory. */
-  memory::MemoryInterface& memory_;
+  std::shared_ptr<memory::MMU> mmu_;
 
   /** The load instruction associated with the most recently discovered memory
    * order violation. */
@@ -173,26 +161,10 @@ class LoadStoreQueue {
   /** A map between LSQ cycles and load requests ready on that cycle. */
   std::map<uint64_t, std::deque<requestEntry>> requestLoadQueue_;
 
-  /** A map between LSQ cycles and store requests ready on that cycle. */
-  std::map<uint64_t, std::deque<requestEntry>> requestStoreQueue_;
+  std::list<std::shared_ptr<Instruction>> sentLoads_;
 
   /** A queue of completed loads ready for writeback. */
   std::queue<std::shared_ptr<Instruction>> completedLoads_;
-
-  /** Whether the LSQ can only process loads xor stores within a cycle. */
-  bool exclusive_;
-
-  /** The amount of data readable from the L1D cache per cycle. */
-  uint16_t loadBandwidth_;
-
-  /** The amount of data writable to the L1D cache per cycle. */
-  uint16_t storeBandwidth_;
-
-  /** The combined limit of loads and store requests permitted per cycle. */
-  uint16_t totalLimit_;
-
-  /** The number of loads and stores permitted per cycle. */
-  std::array<uint16_t, 2> reqLimits_;
 };
 
 }  // namespace pipeline
