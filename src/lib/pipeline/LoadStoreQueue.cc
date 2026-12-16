@@ -98,19 +98,13 @@ void LoadStoreQueue::startLoad(const std::shared_ptr<Instruction>& insn) {
 
     completedLoads_.push(insn);
   } else {
-    // Create a speculative entry for the load
-    requestLoadQueue_[tickCounter_ + insn->getLSQLatency()].push_back(
-        {{}, insn});
-    // Store a reference to the reqAddresses queue for easy access
-    auto& reqAddrQueue = requestLoadQueue_[tickCounter_ + insn->getLSQLatency()]
-                             .back()
-                             .reqAddresses;
     // Store load addresses temporarily so that conflictions are
     // only registered once on most recent (program order) store
     std::list<simeng::memory::MemoryAccessTarget> temp_load_addr(
         ld_addresses.begin(), ld_addresses.end());
 
     // Detect reordering conflicts
+    uint16_t pendingForwards = 0;
     if (storeQueue_.size() > 0) {
       uint64_t seqId = insn->getSequenceId();
       for (auto itSt = storeQueue_.rbegin(); itSt != storeQueue_.rend();
@@ -131,10 +125,7 @@ void LoadStoreQueue::startLoad(const std::shared_ptr<Instruction>& insn) {
                 if (itLd->size <= str.size) {
                   conflictionMap_[store->getSequenceId()][str.vaddr]
                       .push_back({insn, itLd->size});
-                } else {
-                  // To ensure load doesn't match on an earlier store, generate
-                  // load request for address
-                  reqAddrQueue.push(*itLd);
+                  pendingForwards++;
                 }
                 // Remove from temporary vector so the confliction can't be
                 // registered again
@@ -147,9 +138,14 @@ void LoadStoreQueue::startLoad(const std::shared_ptr<Instruction>& insn) {
         }
       }
     }
-    // If addresses remain that had no conflictions, generate those load
-    // request(s)
-    for (const auto& ld_addr : temp_load_addr) reqAddrQueue.emplace(ld_addr);
+
+    uint64_t readyTick = tickCounter_ + insn->getLSQLatency();
+    if (pendingForwards == 0) {
+      requestLoadQueue_[readyTick].push_back(insn);
+    } else {
+      loadsAwaitingForwards_[insn->getSequenceId()] = {insn, readyTick,
+                                                       pendingForwards};
+    }
 
     // Register active load
     requestedLoads_.emplace(insn->getSequenceId(), insn);
@@ -173,8 +169,9 @@ void LoadStoreQueue::supplyStoreData(const std::shared_ptr<Instruction>& insn) {
     // microOp index value pre-determined in microDecoder
     if (entry->getInstructionId() == macroOpNum &&
         entry->getMicroOpIndex() == microOpNum) {
-      // Supply data to be stored by operations
-      itSt->second = data;
+      // Supply data to be stored by operations.
+      // Copy data to ensure it remains valid.
+      itSt->second.assign(data.begin(), data.end());
       break;
     } else {
       itSt++;
@@ -190,16 +187,14 @@ bool LoadStoreQueue::commitStore(const std::shared_ptr<Instruction>& uop) {
          "store queue");
 
   const auto& addresses = uop->getGeneratedAddresses();
-  span<const simeng::RegisterValue> data = storeQueue_.front().second;
 
   if (addresses.size() == 0) {
     storeQueue_.pop_front();
     return false;
   }
 
-  // Submit request write to memory interface early as the architectural state
-  // considers the store to be retired and thus its operation complete
-  mmu_->requestWrite(uop, data);
+  pendingWrites_.push_back({uop, std::move(storeQueue_.front().second)});
+  auto& data = pendingWrites_.back().second;
 
   // Check all loads that have requested memory
   violatingLoad_ = nullptr;
@@ -238,13 +233,28 @@ bool LoadStoreQueue::commitStore(const std::shared_ptr<Instruction>& uop) {
                            data[i].zeroExtend(
                                std::min(pair.second, (uint16_t)data[i].size()),
                                pair.second));
+
+          auto itW = loadsAwaitingForwards_.find(load->getSequenceId());
+          if (itW == loadsAwaitingForwards_.end()) continue;
+          if (--itW->second.pendingForwards > 0) continue;
+
+          // All forwards have arrived
+          uint64_t readyTick = itW->second.readyTick;
+          loadsAwaitingForwards_.erase(itW);
           if (load->hasAllData()) {
-            // This load has completed
+            // Fully forwarded: complete it here
             load->execute();
-            if (load->isStoreData()) {
-              supplyStoreData(load);
+            if (load->exceptionEncountered()) {
+              raiseException_(load);
+            } else {
+              if (load->isStoreData()) supplyStoreData(load);
+              completedLoads_.push(load);
             }
-            completedLoads_.push(load);
+          } else {
+            // Request the remaining targets; requestRead skips the forwarded
+            // ones
+            requestLoadQueue_[std::max(readyTick, tickCounter_)].push_back(
+                load);
           }
         }
       }
@@ -326,7 +336,7 @@ void LoadStoreQueue::purgeFlushed() {
   while (itLdReq != requestLoadQueue_.end()) {
     auto itInsn = itLdReq->second.begin();
     while (itInsn != itLdReq->second.end()) {
-      if (itInsn->insn->isFlushed()) {
+      if ((*itInsn)->isFlushed()) {
         itInsn = itLdReq->second.erase(itInsn);
       } else {
         itInsn++;
@@ -347,21 +357,44 @@ void LoadStoreQueue::purgeFlushed() {
       ++it;
     }
   }
+
+  for (auto itW = loadsAwaitingForwards_.begin();
+       itW != loadsAwaitingForwards_.end();) {
+    if (itW->second.insn->isFlushed())
+      itW = loadsAwaitingForwards_.erase(itW);
+    else
+      ++itW;
+  }
 }
 
 void LoadStoreQueue::tick() {
   tickCounter_++;
 
-  // Send loads whose LSQ latency has elapsed
-  while (!requestLoadQueue_.empty() &&
-         requestLoadQueue_.begin()->first <= tickCounter_) {
-    for (auto& entry : requestLoadQueue_.begin()->second) {
-      if (entry.reqAddresses.empty())
-        continue;                     // fully forwarded, waits for commitStore
-      mmu_->requestRead(entry.insn);  // TODO(step 4): handle refusals/WAITING
-      sentLoads_.push_back(entry.insn);
+  while (!pendingWrites_.empty()) {
+    auto& write = pendingWrites_.front();
+    // Waiting for a page-table walk: calling requestWrite again would
+    // re-register the uop in the MMU's pendingInsnRequests_
+    if (write.first->getPendingTranslation() == memory::pendingState::WAITING)
+      break;
+    if (mmu_->requestWrite(write.first,
+                           {write.second.data(), write.second.size()}) !=
+        memory::requestSuccess::SUCCESS)
+      break;
+    pendingWrites_.pop_front();
+  }
+
+  // No new loads are sent while writes are pending (stand-in for a store
+  // buffer: A load can't overtake an older store to memory.)
+  if (pendingWrites_.empty()) {
+    // Send loads whose LSQ latency has elapsed
+    while (!requestLoadQueue_.empty() &&
+           requestLoadQueue_.begin()->first <= tickCounter_) {
+      for (auto& entry : requestLoadQueue_.begin()->second) {
+        mmu_->requestRead(entry);  // TODO(step 4): handle refusals/WAITING
+        sentLoads_.push_back(entry);
+      }
+      requestLoadQueue_.erase(requestLoadQueue_.begin());
     }
-    requestLoadQueue_.erase(requestLoadQueue_.begin());
   }
 
   // Replaces the getCompletedReads() loop: the MMU supplies data into the uop

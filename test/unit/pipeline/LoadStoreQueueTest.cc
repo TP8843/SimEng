@@ -531,9 +531,10 @@ TEST_P(LoadStoreQueueTest, LoadStore) {
                    })))
       .Times(1);
 
-  // Commit both potions of the load-store
+  // Commit both potions of the load-store; the write is sent on the next tick
   queue.commitLoad(loadStoreUopPtr);
   queue.commitStore(loadStoreUopPtr);
+  queue.tick();
 
   // Check the load-store was removed
   EXPECT_EQ(queue.getLoadQueueSpace(), initialLoadSpace);
@@ -746,84 +747,114 @@ TEST_P(LoadStoreQueueTest, SupplyDataToConfliction) {
   // Start the load so the confliction can be registered
   queue.startLoad(loadUopPtr);
 
+  // The load waits for the store's data, so it isn't sent to memory yet
   EXPECT_CALL(*loadUop, execute()).Times(0);
-  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
   queue.tick();
-
-  loadUop->setDataPending(1);
 
   // The one access which does exactly conflict with a store access should get
   // its data supplied on the store's commitment
-  EXPECT_CALL(*loadUop, execute()).Times(1);
   EXPECT_CALL(*loadUop,
               supplyData(loadAddresses[0].vaddr,
                          Property(&RegisterValue::get<uint8_t>, storeData[0])))
       .Times(1);
   queue.commitStore(storeUopPtr);
 
-  queue.tick();
-}
-
-// Tests that a load which completed from memory before a conflicting store
-// commits is not executed again when the store forwards its data
-TEST_P(LoadStoreQueueTest, ConflictedLoadCompletedBeforeStoreCommit) {
-  auto queue = getQueue();
-
-  storeUop->setSequenceId(0);
-  storeUop->setInstructionId(0);
-  loadUop->setSequenceId(1);
-  loadUop->setInstructionId(1);
-
-  std::vector<memory::MemoryAccessTarget> storeAddresses = {{1, 1}, {2, 1}};
-  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
-      storeAddresses.data(), storeAddresses.size()};
-  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01),
-                                          static_cast<uint8_t>(0x10)};
-  span<const RegisterValue> storeDataSpan = {storeData.data(),
-                                             storeData.size()};
-  ON_CALL(*storeUop, getGeneratedAddresses())
-      .WillByDefault(Return(storeAddressesSpan));
-  ON_CALL(*storeUop, getData()).WillByDefault(Return(storeDataSpan));
-
-  // {1, 1} conflicts exactly with the store, so it waits for forwarding; the
-  // other two targets are requested from memory
-  std::vector<memory::MemoryAccessTarget> loadAddresses = {
-      {1, 1}, {2, 2}, {3, 1}};
-  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
-      loadAddresses.data(), loadAddresses.size()};
-  ON_CALL(*loadUop, getGeneratedAddresses())
-      .WillByDefault(Return(loadAddressesSpan));
-
-  // execute() sets executed_ like a real instruction. supplyData() is left
-  // un-delegated: a real instruction ignores data for a target it already
-  // has, so it must not decrement dataPending_ here.
-  loadUop->delegateExecute();
-  loadUop->setDataPending(3);
-
-  queue.addStore(storeUopPtr);
-  queue.addLoad(loadUopPtr);
-  queue.supplyStoreData(storeUopPtr);
-  queue.startLoad(loadUopPtr);
-
-  // The load is sent to memory
+  // The load still needs its other two targets, so it is now sent to memory
   EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
   queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
 
-  // The MMU fills every target (including the conflicting one), so the poll
-  // completes the load before the store commits
+  // The MMU fills the remaining targets and the load completes, once
   loadUop->setDataPending(0);
   EXPECT_CALL(*loadUop, execute()).Times(1);
   queue.tick();
   EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
   completionSlots[0].getTailSlots()[0] = nullptr;
 
-  // Committing the store must not forward to, or execute, the completed load
-  EXPECT_CALL(*loadUop, supplyData(_, _)).Times(0);
-  queue.commitStore(storeUopPtr);
-
-  // ...nor pass it to writeback a second time
   queue.tick();
   EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
+// Tests that a load waiting on forwards from two older stores is only sent to
+// memory once both stores have committed, and then completes once
+TEST_P(LoadStoreQueueTest, LoadWaitsForAllForwards) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  storeUop2->setSequenceId(1);
+  storeUop2->setInstructionId(1);
+  loadUop->setSequenceId(2);
+  loadUop->setInstructionId(2);
+
+  // Each store writes one byte the load reads
+  std::vector<memory::MemoryAccessTarget> storeAddresses = {{1, 1}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
+      storeAddresses.data(), storeAddresses.size()};
+  std::vector<RegisterValue> storeData = {static_cast<uint8_t>(0x01)};
+  span<const RegisterValue> storeDataSpan = {storeData.data(),
+                                             storeData.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan));
+  ON_CALL(*storeUop, getData()).WillByDefault(Return(storeDataSpan));
+
+  std::vector<memory::MemoryAccessTarget> storeAddresses2 = {{2, 1}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan2 = {
+      storeAddresses2.data(), storeAddresses2.size()};
+  std::vector<RegisterValue> storeData2 = {static_cast<uint8_t>(0x10)};
+  span<const RegisterValue> storeDataSpan2 = {storeData2.data(),
+                                              storeData2.size()};
+  ON_CALL(*storeUop2, isStoreAddress()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, isStoreData()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan2));
+  ON_CALL(*storeUop2, getData()).WillByDefault(Return(storeDataSpan2));
+
+  // {1, 1} and {2, 1} are forwarded, {3, 1} must come from memory
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {
+      {1, 1}, {2, 1}, {3, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  loadUop->delegateExecute();
+  loadUop->delegateSupplyData();
+  loadUop->setDataPending(3);
+
+  queue.addStore(storeUopPtr);
+  queue.addStore(storeUopPtr2);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr2);
+  queue.startLoad(loadUopPtr);
+
+  // Not sent while either forward is outstanding
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  queue.tick();
+
+  EXPECT_CALL(*loadUop,
+              supplyData(1, Property(&RegisterValue::get<uint8_t>, 0x01)))
+      .Times(1);
+  queue.commitStore(storeUopPtr);
+  queue.tick();
+
+  // The second forward releases the load, which requests its last target
+  EXPECT_CALL(*loadUop,
+              supplyData(2, Property(&RegisterValue::get<uint8_t>, 0x10)))
+      .Times(1);
+  queue.commitStore(storeUopPtr2);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  // The MMU fills it and the load completes
+  loadUop->setDataPending(0);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
 }
 
 INSTANTIATE_TEST_SUITE_P(LoadStoreQueueTests, LoadStoreQueueTest,

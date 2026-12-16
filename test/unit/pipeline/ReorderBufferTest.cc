@@ -338,9 +338,17 @@ TEST_F(ReorderBufferTest, violatingLoad) {
 
   EXPECT_CALL(*uop, isStoreAddress()).WillOnce(Return(true));
   EXPECT_CALL(*uop, getGeneratedAddresses()).Times(1);        // in LSQ
-  EXPECT_CALL(*mmu, requestWrite(uopPtr, strDataSpan));       // in LSQ
   EXPECT_CALL(*uop2, getGeneratedAddresses()).Times(1);       // in LSQ
   unsigned int committed = reorderBuffer.commit(4);
+
+  // The committed store's write is sent to the MMU on the LSQ's next tick.
+  // The LSQ sends a span over its own copy of the data, so compare contents
+  EXPECT_CALL(*mmu,
+              requestWrite(uopPtr, Truly([&](span<const RegisterValue> d) {
+                             return d.size() == 1 && d[0] == strData;
+                           })))
+      .Times(1);
+  lsq.tick();
 
   EXPECT_EQ(committed, 1);
   EXPECT_EQ(reorderBuffer.size(), 1);
