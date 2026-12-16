@@ -121,6 +121,7 @@ void FetchUnit::updatePC(uint64_t address) {
   fetchFault_ = FetchFault::None;
   hasHalted_ = (pc_ >= programByteLength_);
   mmu_->clearCompletedIntrReads();
+  requestedBlock_ = std::nullopt;
 }
 
 void FetchUnit::requestFromPC() {
@@ -138,7 +139,12 @@ void FetchUnit::requestFromPC() {
   if (fetchFault_ != FetchFault::None) return;
 
   FetchBlock block = nextBlock();
+
+  // Do nothing if a block is already being requested
+  if (requestedBlock_ == block.address) return;
+
   mmu_->requestInstrRead({block.address, blockSize_});
+  requestedBlock_ = block.address;
 }
 
 uint64_t FetchUnit::getBranchStalls() const { return branchStalls_; }
@@ -174,6 +180,9 @@ void FetchUnit::refillFetchBuffer() {
   });
 
   if (it == fetched.end()) return;  // not arrived yet
+
+  requestedBlock_ = std::nullopt;
+
   if (!it->data) {                  // faulted
     fetchFault_ = FetchFault::Pending;
     return;

@@ -7,6 +7,8 @@
 #include "gtest/gtest.h"
 #include "simeng/Instruction.hh"
 #include "simeng/arch/Architecture.hh"
+#include "simeng/branchpredictors/BranchPrediction.hh"
+#include "simeng/memory/MemRequests.hh"
 #include "simeng/pipeline/FetchUnit.hh"
 #include "simeng/pipeline/PipelineBuffer.hh"
 
@@ -20,8 +22,12 @@ using ::testing::Field;
 using ::testing::Gt;
 using ::testing::Lt;
 using ::testing::Ne;
+using ::testing::NiceMock;
 using ::testing::Return;
 using ::testing::SetArgReferee;
+
+using simeng::memory::MemoryAccessTarget;
+const simeng::span<simeng::memory::MemoryReadResult> nothing = {nullptr, 0};
 
 namespace simeng {
 namespace pipeline {
@@ -35,11 +41,11 @@ class PipelineFetchUnitTest
         fetchBuffer({{0, 16}, 0, 0}),
         completedReads(&fetchBuffer, 1),
         fetchUnit(output, mmuPtr, blockSize, isa, predictor),
-        uop(new MockInstruction),
+        uop(new NiceMock<MockInstruction>),
         uopPtr(uop),
-        uop2(new MockInstruction),
+        uop2(new NiceMock<MockInstruction>),
         uopPtr2(uop2),
-        faultUop(new MockInstruction),
+        faultUop(new NiceMock<MockInstruction>),
         faultMacroOp({std::shared_ptr<Instruction>(faultUop)}) {
     uopPtr->setInstructionAddress(0);
     fetchUnit.setProgramByteLength(1024);
@@ -56,23 +62,24 @@ class PipelineFetchUnitTest
   ConfigInit configInit = ConfigInit(config::ISA::AArch64, "");
 
   PipelineBuffer<MacroOp> output;
-  std::shared_ptr<MockMMU> mmuPtr = std::make_shared<MockMMU>();
-  MockMMU& mmu = *mmuPtr;
-  MockArchitecture isa;
-  MockBranchPredictor predictor;
+  std::shared_ptr<NiceMock<MockMMU>> mmuPtr =
+      std::make_shared<NiceMock<MockMMU>>();
+  NiceMock<MockMMU>& mmu = *mmuPtr;
+  NiceMock<MockArchitecture> isa;
+  NiceMock<MockBranchPredictor> predictor;
 
   memory::MemoryReadResult fetchBuffer;
   span<memory::MemoryReadResult> completedReads;
 
   FetchUnit fetchUnit;
 
-  MockInstruction* uop;
+  NiceMock<MockInstruction>* uop;
   std::shared_ptr<Instruction> uopPtr;
-  MockInstruction* uop2;
+  NiceMock<MockInstruction>* uop2;
   std::shared_ptr<Instruction> uopPtr2;
 
   /** The macro-op the mock ISA hands back for a fetch fault. */
-  MockInstruction* faultUop;
+  NiceMock<MockInstruction>* faultUop;
   MacroOp faultMacroOp;
 };
 
@@ -1014,6 +1021,86 @@ TEST_P(PipelineFetchUnitTest, fetchFaultCancelledByPredictedTakenBranch) {
     EXPECT_EQ(output.getTailSlots()[0], MacroOp());
     EXPECT_CALL(mmu, requestInstrRead(
                          Field(&memory::MemoryAccessTarget::vaddr, target)))
+        .Times(1);
+    fetchUnit.requestFromPC();
+  }
+}
+
+TEST_P(PipelineFetchUnitTest, NoDuplicateRequest) {
+  ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nothing));
+  EXPECT_CALL(mmu, requestInstrRead(Field(&MemoryAccessTarget::vaddr, 0)))
+      .Times(1);
+
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+  fetchUnit.requestFromPC();  // Should not request again
+}
+
+TEST_P(PipelineFetchUnitTest, UpdatePCCausesRequest) {
+  ON_CALL(isa, getMinInstructionSize()).WillByDefault(Return(insnMinSizeBytes));
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nothing));
+  EXPECT_CALL(mmu, requestInstrRead(Field(&MemoryAccessTarget::vaddr, 0)))
+      .Times(2);
+
+  fetchUnit.requestFromPC();
+  fetchUnit.updatePC(0);      // Block 0 hasn't arrived
+  fetchUnit.requestFromPC();  // Should request again
+}
+
+TEST_P(PipelineFetchUnitTest, RequestPreviouslyUsedBlock) {
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
+
+  MacroOp mOp = {uopPtr};
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
+  ON_CALL(*uop, isBranch()).WillByDefault(Return(true));
+  ON_CALL(predictor, predict(_, _, _))
+      .WillByDefault(Return(BranchPrediction({true, 0})));
+  EXPECT_CALL(mmu, requestInstrRead(Field(&MemoryAccessTarget::vaddr, 0)))
+      .Times(2);
+
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();           // Block 0 used: branch back to 0 empties buffer
+  fetchUnit.requestFromPC();  // Should request again
+}
+
+TEST_P(PipelineFetchUnitTest, RequestBlockWhileAnotherRequested) {
+  if (insnMinSizeBytes < insnMaxSizeBytes) {
+    ON_CALL(isa, getMinInstructionSize())
+        .WillByDefault(Return(insnMinSizeBytes));
+    ON_CALL(isa, getMaxInstructionSize())
+        .WillByDefault(Return(insnMaxSizeBytes));
+    ON_CALL(mmu, getCompletedInstrReads())
+        .WillByDefault(Return(completedReads));
+    MacroOp mOp = {uopPtr};
+    ON_CALL(isa, predecode(_, _, _, _))
+        .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(insnMaxSizeBytes)));
+    MacroOp mOp2 = {uopPtr2};
+    ON_CALL(isa,
+            predecode(_, insnMinSizeBytes, blockSize - insnMinSizeBytes, _))
+        .WillByDefault(DoAll(SetArgReferee<3>(mOp2), Return(insnMinSizeBytes)));
+    ON_CALL(*uop2, isBranch()).WillByDefault(Return(true));
+    const uint64_t target = 0x40;
+    ON_CALL(predictor, predict(_, _, _))
+        .WillByDefault(Return(BranchPrediction({true, target})));
+
+    fetchUnit.updatePC(blockSize - (insnMaxSizeBytes + insnMinSizeBytes));
+    fetchUnit.tick();  // decodes the max-sized insn; branch left buffered
+
+    // Block 16 is requested but doesn't arrive
+    EXPECT_CALL(mmu, requestInstrRead(Field(&MemoryAccessTarget::vaddr, 16)))
+        .Times(1);
+    fetchUnit.requestFromPC();
+    ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nothing));
+
+    // The buffered branch is predicted taken, so fetch now needs the target
+    fetchUnit.tick();
+    EXPECT_CALL(mmu,
+                requestInstrRead(Field(&MemoryAccessTarget::vaddr, target)))
         .Times(1);
     fetchUnit.requestFromPC();
   }

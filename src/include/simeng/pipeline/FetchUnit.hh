@@ -2,6 +2,7 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 
 #include "simeng/arch/Architecture.hh"
 #include "simeng/memory/MMU.hh"
@@ -115,6 +116,9 @@ class FetchUnit {
   /** A mask of the bits of the program counter to use for obtaining the block
    * address to fetch. */
   uint64_t blockMask_;
+
+  /** The address of the block currently being requested from the MMU. */
+  std::optional<uint64_t> requestedBlock_;
 
   /** The length of the available instruction memory. */
   uint64_t programByteLength_ = 0;
