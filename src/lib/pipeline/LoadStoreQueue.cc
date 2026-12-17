@@ -434,10 +434,6 @@ void LoadStoreQueue::tick() {
   // Replaces the getCompletedReads() loop: the MMU supplies data into the uop
   for (auto it = sentLoads_.begin(); it != sentLoads_.end();) {
     const auto& load = *it;
-    if (load->hasExecuted()) {
-      it = sentLoads_.erase(it);
-      continue;
-    }  // forwarded by commitStore
     if (!load->hasAllData()) {
       ++it;
       continue;
