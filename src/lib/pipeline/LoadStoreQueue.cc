@@ -238,7 +238,6 @@ bool LoadStoreQueue::commitStore(const std::shared_ptr<Instruction>& uop) {
       if (itAddr != itSt->second.end()) {
         for (const auto& pair : itAddr->second) {
           const auto& load = pair.first;
-          if (load->hasExecuted()) continue;
           load->supplyData(addresses[i].vaddr,
                            data[i].zeroExtend(
                                std::min(pair.second, (uint16_t)data[i].size()),
@@ -298,6 +297,9 @@ void LoadStoreQueue::commitLoad(const std::shared_ptr<Instruction>& uop) {
 }
 
 void LoadStoreQueue::purgeFlushed() {
+  // Remove flushed violating load
+  if (violatingLoad_ && violatingLoad_->isFlushed()) violatingLoad_ = nullptr;
+  
   // Remove flushed loads from load queue
   auto itLd = loadQueue_.begin();
   while (itLd != loadQueue_.end()) {
@@ -325,20 +327,19 @@ void LoadStoreQueue::purgeFlushed() {
 
   // Remove flushed loads from confliction queue
   for (auto itCnflct = conflictionMap_.begin();
-       itCnflct != conflictionMap_.end(); itCnflct++) {
-    // Iterate over addresses of store
-    for (auto itAddr = itCnflct->second.begin();
-         itAddr != itCnflct->second.end(); itAddr++) {
-      // Iterate over vector of instructions conflicting with store address
-      auto pair = itAddr->second.begin();
-      while (pair != itAddr->second.end()) {
-        if (pair->first->isFlushed()) {
-          pair = itAddr->second.erase(pair);
-        } else {
-          pair++;
-        }
-      }
+       itCnflct != conflictionMap_.end();) {
+    auto& addrMap = itCnflct->second;
+    for (auto itAddr = addrMap.begin(); itAddr != addrMap.end();) {
+      auto& loads = itAddr->second;
+      loads.erase(std::remove_if(loads.begin(), loads.end(),
+                                 [](const auto& pair) {
+                                   return pair.first->isFlushed();
+                                 }),
+                  loads.end());
+      itAddr = loads.empty() ? addrMap.erase(itAddr) : std::next(itAddr);
     }
+    itCnflct = addrMap.empty() ? conflictionMap_.erase(itCnflct)
+                               : std::next(itCnflct);
   }
 
   // Remove flushed loads and stores from request queues
