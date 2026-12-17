@@ -478,6 +478,10 @@ std::shared_ptr<Instruction> LoadStoreQueue::getViolatingLoad() const {
   return violatingLoad_;
 }
 
+bool LoadStoreQueue::hasPendingWrites() const {
+  return !pendingWrites_.empty();
+}
+
 bool LoadStoreQueue::isCombined() const { return combined_; }
 
 }  // namespace pipeline

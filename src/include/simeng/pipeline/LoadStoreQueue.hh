@@ -82,6 +82,10 @@ class LoadStoreQueue {
    * memory order violation. */
   std::shared_ptr<Instruction> getViolatingLoad() const;
 
+  /** Returns whether there are any store writes pending acceptance by the MMU.
+   */
+  bool hasPendingWrites() const;
+
  private:
   /** The load queue: holds in-flight load instructions. */
   std::deque<std::shared_ptr<Instruction>> loadQueue_;
