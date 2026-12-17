@@ -1385,6 +1385,215 @@ TEST_P(LoadStoreQueueTest, PurgeKeepsPendingWrites) {
   EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
 }
 
+// Tests that a load flushed after completing, but before reaching a completion
+// slot, is not written back
+TEST_P(LoadStoreQueueTest, FlushedCompletedLoadNotWrittenBack) {
+  auto queue = getQueue();
+  loadUop->setSequenceId(1);
+
+  // A load with no addresses completes in startLoad
+  span<const memory::MemoryAccessTarget> emptyAddressesSpan = {};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(emptyAddressesSpan));
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  // It is flushed before the LSQ ticks
+  loadUop->setFlushed();
+  queue.purgeFlushed();
+
+  EXPECT_CALL(forwardOperandsHandler, forwardOperands(_, _)).Times(0);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
+// Tests that a completed load's results are forwarded to dependent
+// instructions when it is written back
+TEST_P(LoadStoreQueueTest, CompletedLoadForwardsResults) {
+  auto queue = getQueue();
+  loadUop->setSequenceId(1);
+
+  span<const memory::MemoryAccessTarget> emptyAddressesSpan = {};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(emptyAddressesSpan));
+
+  // Forwarded on writeback, not when the load completes
+  EXPECT_CALL(forwardOperandsHandler, forwardOperands(_, _)).Times(0);
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  EXPECT_CALL(forwardOperandsHandler, forwardOperands(_, _)).Times(1);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// Tests that loads completing together are written back one per completion
+// slot per tick, oldest first
+TEST_P(LoadStoreQueueTest, CompletedLoadsLimitedByCompletionSlots) {
+  auto queue = getQueue();
+  loadUop->setSequenceId(1);
+  loadUop2->setSequenceId(2);
+
+  span<const memory::MemoryAccessTarget> emptyAddressesSpan = {};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(emptyAddressesSpan));
+  ON_CALL(*loadUop2, getGeneratedAddresses())
+      .WillByDefault(Return(emptyAddressesSpan));
+
+  // Both complete in startLoad, but there is only one completion slot
+  queue.addLoad(loadUopPtr);
+  queue.addLoad(loadUopPtr2);
+  queue.startLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr2);
+
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+  completionSlots[0].getTailSlots()[0] = nullptr;
+
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop2);
+}
+
+// Tests that a violation reported for one store isn't reported again for the
+// next store
+TEST_P(LoadStoreQueueTest, ViolationClearedForNextStore) {
+  auto queue = getQueue();
+
+  // The first store violates (see executeRAWSequence)
+  ASSERT_TRUE(executeRAWSequence(queue));
+
+  // The second store writes elsewhere, so doesn't
+  storeUop2->setSequenceId(2);
+  storeUop2->setInstructionId(2);
+  std::vector<memory::MemoryAccessTarget> otherAddresses = {{8, 1}};
+  span<const memory::MemoryAccessTarget> otherAddressesSpan = {
+      otherAddresses.data(), otherAddresses.size()};
+  ON_CALL(*storeUop2, isStoreAddress()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, isStoreData()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, getGeneratedAddresses())
+      .WillByDefault(Return(otherAddressesSpan));
+  ON_CALL(*storeUop2, getData()).WillByDefault(Return(dataSpan));
+  queue.addStore(storeUopPtr2);
+  queue.supplyStoreData(storeUopPtr2);
+
+  EXPECT_FALSE(queue.commitStore(storeUopPtr2));
+  EXPECT_EQ(queue.getViolatingLoad(), nullptr);
+}
+
+// Tests that a load reading an address written by two older stores is forwarded
+// the youngest store's data, and only that
+TEST_P(LoadStoreQueueTest, ForwardFromYoungestMatchingStore) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  storeUop2->setSequenceId(1);
+  storeUop2->setInstructionId(1);
+  loadUop->setSequenceId(2);
+  loadUop->setInstructionId(2);
+
+  // Both stores write byte 1, with different values
+  std::vector<memory::MemoryAccessTarget> sameAddresses = {{1, 1}};
+  span<const memory::MemoryAccessTarget> sameAddressesSpan = {
+      sameAddresses.data(), sameAddresses.size()};
+  std::vector<RegisterValue> olderData = {static_cast<uint8_t>(0x01)};
+  span<const RegisterValue> olderDataSpan = {olderData.data(),
+                                             olderData.size()};
+  std::vector<RegisterValue> youngerData = {static_cast<uint8_t>(0x10)};
+  span<const RegisterValue> youngerDataSpan = {youngerData.data(),
+                                               youngerData.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(sameAddressesSpan));
+  ON_CALL(*storeUop, getData()).WillByDefault(Return(olderDataSpan));
+  ON_CALL(*storeUop2, isStoreAddress()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, isStoreData()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, getGeneratedAddresses())
+      .WillByDefault(Return(sameAddressesSpan));
+  ON_CALL(*storeUop2, getData()).WillByDefault(Return(youngerDataSpan));
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(sameAddressesSpan));
+
+  loadUop->delegateExecute();
+  loadUop->delegateSupplyData();
+
+  queue.addStore(storeUopPtr);
+  queue.addStore(storeUopPtr2);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr2);
+  queue.startLoad(loadUopPtr);
+
+  // The older store's value is overwritten by the younger store, so isn't
+  // forwarded
+  EXPECT_CALL(*loadUop, supplyData(_, _)).Times(0);
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  EXPECT_FALSE(queue.commitStore(storeUopPtr));
+
+  // The younger store forwards its value and the load completes
+  EXPECT_CALL(*loadUop,
+              supplyData(1, Property(&RegisterValue::get<uint8_t>, 0x10)))
+      .Times(1);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  EXPECT_FALSE(queue.commitStore(storeUopPtr2));
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// Tests that a fully forwarded load which raises an exception when executed is
+// passed to the exception handler rather than to writeback
+TEST_P(LoadStoreQueueTest, ForwardedLoadException) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  // The load reads exactly what the store writes (the fixture's {0, 1})
+  loadUop->delegateSupplyData();
+  loadUop->setExceptionEncountered(true);
+
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  // The store's commit forwards the data and executes the load
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.commitStore(storeUopPtr);
+
+  ASSERT_EQ(raisedExceptions.size(), 1);
+  EXPECT_EQ(raisedExceptions[0].get(), loadUop);
+
+  EXPECT_CALL(forwardOperandsHandler, forwardOperands(_, _)).Times(0);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
+// Tests that a load with no addresses which raises an exception when executed
+// is passed to the exception handler rather than to writeback
+TEST_P(LoadStoreQueueTest, NoAddressLoadException) {
+  auto queue = getQueue();
+  loadUop->setSequenceId(1);
+
+  span<const memory::MemoryAccessTarget> emptyAddressesSpan = {};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(emptyAddressesSpan));
+  loadUop->setExceptionEncountered(true);
+
+  // Executed straight away in startLoad
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  ASSERT_EQ(raisedExceptions.size(), 1);
+  EXPECT_EQ(raisedExceptions[0].get(), loadUop);
+
+  EXPECT_CALL(forwardOperandsHandler, forwardOperands(_, _)).Times(0);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
 INSTANTIATE_TEST_SUITE_P(LoadStoreQueueTests, LoadStoreQueueTest,
                          ::testing::Values<bool>(false, true));
 
