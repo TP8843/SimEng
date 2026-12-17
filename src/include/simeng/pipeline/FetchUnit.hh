@@ -55,6 +55,9 @@ class FetchUnit {
    * outside of instruction memory. */
   bool hasHalted() const;
 
+  /** Get the current program counter. */
+  uint64_t getPC() const { return pc_; }
+
   /** Update the program counter to the specified address. */
   void updatePC(uint64_t address);
 
@@ -72,6 +75,13 @@ class FetchUnit {
   uint64_t getBranchFetchedCount() const;
 
   void setProgramByteLength(uint64_t length) { programByteLength_ = length; }
+
+  /** Stop fetching: `tick` and `requestFromPC` do nothing until `unpause`.
+   *  Used while the core drains for a context switch. */
+  void pause();
+
+  /** Resume fetching: `tick` and `requestFromPC` will fetch from memory. */
+  void unpause() { paused_ = false; }
 
  private:
   enum class FetchFault {
@@ -139,6 +149,9 @@ class FetchUnit {
    * instruction memory region, and set back to `false` if the PC is returned to
    * the instruction region. */
   bool hasHalted_ = false;
+
+  /** Whether the fetch unit is paused. */
+  bool paused_ = false;
 
   /** An output buffer connecting this unit to the decode unit. */
   PipelineBuffer<MacroOp>& output_;

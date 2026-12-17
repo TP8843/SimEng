@@ -1106,6 +1106,152 @@ TEST_P(PipelineFetchUnitTest, RequestBlockWhileAnotherRequested) {
   }
 }
 
+TEST_P(PipelineFetchUnitTest, PausedDoesNotFetch) {
+  MacroOp mOp = {uopPtr};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
+
+  fetchUnit.pause();
+
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(0);
+  EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+
+  EXPECT_EQ(output.getTailSlots()[0].size(), 0);
+  EXPECT_EQ(fetchUnit.getPC(), 0);
+}
+
+TEST_P(PipelineFetchUnitTest, unpauseResumesFetch) {
+  MacroOp mOp = {uopPtr};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
+
+  fetchUnit.pause();
+  fetchUnit.unpause();
+
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(1);
+  EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+
+  EXPECT_EQ(output.getTailSlots()[0].size(), 1);
+  EXPECT_EQ(fetchUnit.getPC(), 4);
+}
+
+TEST_P(PipelineFetchUnitTest, GetPCFollowsFetch) {
+  MacroOp mOp = {uopPtr};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
+
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(1);
+  EXPECT_CALL(isa, predecode(_, _, _, _)).Times(1);
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+
+  EXPECT_EQ(output.getTailSlots()[0].size(), 1);
+  EXPECT_EQ(fetchUnit.getPC(), 4);
+
+  fetchUnit.updatePC(32);
+
+  EXPECT_EQ(fetchUnit.getPC(), 32);
+}
+
+TEST_P(PipelineFetchUnitTest, UpdatePCKeepsPaused) {
+  fetchUnit.pause();
+  fetchUnit.updatePC(32);
+  EXPECT_EQ(fetchUnit.getPC(), 32);
+
+  MacroOp mOp = {uopPtr};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(completedReads));
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+  ON_CALL(isa, predecode(_, _, _, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
+
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(0);
+  EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
+
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+
+  EXPECT_EQ(output.getTailSlots()[0].size(), 0);
+}
+
+TEST_P(PipelineFetchUnitTest, PauseWhileSupplyLoopBuffer) {
+  // Set instructions to be fetched from memory
+  memory::MemoryReadResult memReadResult = {
+      {0x0, blockSize}, RegisterValue(0xFFFF, blockSize), 1};
+  span<memory::MemoryReadResult> nextBlock = {&memReadResult, 1};
+  ON_CALL(mmu, getCompletedInstrReads()).WillByDefault(Return(nextBlock));
+
+  ON_CALL(isa, getMaxInstructionSize()).WillByDefault(Return(insnMaxSizeBytes));
+
+  // Register loop boundary
+  fetchUnit.registerLoopBoundary(0xC);
+
+  // Set the instructions, within the loop body, to be returned from predecode
+  MacroOp mOp2 = {uopPtr2};
+  ON_CALL(isa, predecode(_, _, 0xC, _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp2), Return(4)));
+  ON_CALL(*uop2, isBranch()).WillByDefault(Return(true));
+
+  MacroOp mOp = {uopPtr};
+  ON_CALL(isa, predecode(_, _, Ne(0xC), _))
+      .WillByDefault(DoAll(SetArgReferee<3>(mOp), Return(4)));
+  ON_CALL(*uop, isBranch()).WillByDefault(Return(false));
+
+  // Set the expectation from the predictor to be true so a loop body will
+  // be detected
+  ON_CALL(predictor, predict(_, _, _))
+      .WillByDefault(Return(BranchPrediction({true, 0x0})));
+
+  // Set Loop Buffer state to be LoopBufferState::FILLING
+  // Tick 4 times to process all 16 bytes of fetched data
+  for (int i = 0; i < 4; i++) {
+    fetchUnit.tick();
+  }
+
+  // Fetch the next block of instructions from memory
+  fetchUnit.requestFromPC();
+
+  // Fill Loop Buffer and set its state to be LoopBufferState::SUPPLYING
+  // Tick 4 times to process all 16 bytes of fetched data
+  for (int i = 0; i < 4; i++) {
+    fetchUnit.tick();
+  }
+
+  // Supply 0x0 from the loop buffer, so 0x4 is next
+  output.fill({});
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], mOp);
+
+  fetchUnit.pause();
+  EXPECT_EQ(fetchUnit.getPC(), 0x4);
+
+  // Nothing is fetched while paused
+  output.fill({});
+  EXPECT_CALL(mmu, requestInstrRead(_)).Times(0);
+  EXPECT_CALL(isa, predecode(_, _, _, _)).Times(0);
+  fetchUnit.requestFromPC();
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0].size(), 0);
+
+  // After unpausing, fetch resumes from memory (not the loop buffer) at 0x4
+  fetchUnit.unpause();
+  EXPECT_CALL(mmu, requestInstrRead(Field(&MemoryAccessTarget::vaddr, 0)))
+      .Times(1);
+  fetchUnit.requestFromPC();
+  EXPECT_CALL(isa, predecode(_, _, 0x4, _)).Times(1);
+  fetchUnit.tick();
+  EXPECT_EQ(output.getTailSlots()[0], mOp);
+}
+
 INSTANTIATE_TEST_SUITE_P(PipelineFetchUnitTests, PipelineFetchUnitTest,
                          ::testing::Values(std::pair(2, 4), std::pair(4, 4)));
 

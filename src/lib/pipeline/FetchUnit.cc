@@ -21,7 +21,8 @@ FetchUnit::FetchUnit(PipelineBuffer<MacroOp>& output,
 }
 
 void FetchUnit::tick() {
-  if (output_.isStalled() || hasHalted_ || fetchFault_ == FetchFault::Sent) {
+  if (output_.isStalled() || paused_ || hasHalted_ ||
+      fetchFault_ == FetchFault::Sent) {
     return;
   }
 
@@ -125,6 +126,9 @@ void FetchUnit::updatePC(uint64_t address) {
 }
 
 void FetchUnit::requestFromPC() {
+  // Do nothing if paused
+  if (paused_) return;
+
   // Do nothing if supplying fetch stream from loop buffer
   if (loopBufferState_ == LoopBufferState::SUPPLYING) return;
 
@@ -153,6 +157,16 @@ void FetchUnit::flushLoopBuffer() {
   loopBuffer_.clear();
   loopBufferState_ = LoopBufferState::IDLE;
   loopBoundaryAddress_ = 0;
+}
+
+void FetchUnit::pause() {
+  // The loop buffer doesn't advance pc_, so point it at the next instruction
+  // the loop buffer would have supplied before clearing it
+  if (loopBufferState_ == LoopBufferState::SUPPLYING) {
+    updatePC(loopBuffer_.front().address);
+  }
+  flushLoopBuffer();
+  paused_ = true;
 }
 
 uint64_t FetchUnit::getBranchFetchedCount() const { return branchesFetched_; }
