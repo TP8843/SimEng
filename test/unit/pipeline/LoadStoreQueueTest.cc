@@ -1225,6 +1225,7 @@ TEST_P(LoadStoreQueueTest, StoreSpaceHeldUntilWriteAccepted) {
       .WillOnce(Return(memory::requestSuccess::LIMIT))
       .WillOnce(Return(memory::requestSuccess::SUCCESS));
   queue.tick();
+  EXPECT_TRUE(queue.hasPendingWrites());
   EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace - 1);
   EXPECT_EQ(queue.getTotalSpace(), initialTotalSpace - 1);
   // In a combined queue, loads share the slots
@@ -1233,6 +1234,7 @@ TEST_P(LoadStoreQueueTest, StoreSpaceHeldUntilWriteAccepted) {
 
   // Once the write is accepted, the slot is freed
   queue.tick();
+  EXPECT_FALSE(queue.hasPendingWrites());
   EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
   EXPECT_EQ(queue.getLoadQueueSpace(), initialLoadSpace);
   EXPECT_EQ(queue.getTotalSpace(), initialTotalSpace);
@@ -1592,6 +1594,164 @@ TEST_P(LoadStoreQueueTest, NoAddressLoadException) {
   EXPECT_CALL(forwardOperandsHandler, forwardOperands(_, _)).Times(0);
   queue.tick();
   EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
+// Tests that a load just below a store's addresses doesn't overlap it
+TEST_P(LoadStoreQueueTest, NoViolationLoadBelowStore) {
+  auto queue = getQueue();
+
+  // The store writes byte 1; the load reads byte 0
+  std::vector<memory::MemoryAccessTarget> storeAddresses = {{1, 1}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
+      storeAddresses.data(), storeAddresses.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan));
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{0, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  EXPECT_FALSE(executeRAWSequence(queue));
+  EXPECT_EQ(queue.getViolatingLoad(), nullptr);
+}
+
+// Tests that when several loads violate, the oldest is reported, so the flush
+// covers all of them
+TEST_P(LoadStoreQueueTest, OldestViolatingLoadReported) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+  loadUop2->setSequenceId(2);
+  loadUop2->setInstructionId(2);
+
+  // Both loads read bytes 0-1, overlapping the store's byte 0. They're larger
+  // than the store, so neither is forwarded to
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{0, 2}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+  ON_CALL(*loadUop2, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  queue.addLoad(loadUopPtr2);
+  queue.supplyStoreData(storeUopPtr);
+
+  // Both read memory before the store committed
+  queue.startLoad(loadUopPtr2);
+  queue.startLoad(loadUopPtr);
+  loadUop->setExecuted(true);
+  loadUop2->setExecuted(true);
+
+  EXPECT_TRUE(queue.commitStore(storeUopPtr));
+  EXPECT_EQ(queue.getViolatingLoad(), loadUopPtr);
+}
+
+// Tests that store data is matched to its store by micro-op index as well as
+// instruction ID, for macro-ops split into several store micro-ops
+TEST_P(LoadStoreQueueTest, StoreDataMatchedByMicroOpIndex) {
+  auto queue = getQueue();
+
+  // Two store micro-ops of one macro-op, writing different values
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  storeUop->setMicroOpIndex(0);
+  storeUop2->setSequenceId(1);
+  storeUop2->setInstructionId(0);
+  storeUop2->setMicroOpIndex(1);
+
+  std::vector<memory::MemoryAccessTarget> addresses2 = {{8, 1}};
+  span<const memory::MemoryAccessTarget> addressesSpan2 = {addresses2.data(),
+                                                           addresses2.size()};
+  std::vector<RegisterValue> data2 = {static_cast<uint8_t>(0x10)};
+  span<const RegisterValue> dataSpan2 = {data2.data(), data2.size()};
+  ON_CALL(*storeUop2, isStoreAddress()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, isStoreData()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, getGeneratedAddresses())
+      .WillByDefault(Return(addressesSpan2));
+  ON_CALL(*storeUop2, getData()).WillByDefault(Return(dataSpan2));
+
+  queue.addStore(storeUopPtr);
+  queue.addStore(storeUopPtr2);
+  // The second micro-op's data arrives first
+  queue.supplyStoreData(storeUopPtr2);
+  queue.supplyStoreData(storeUopPtr);
+  queue.commitStore(storeUopPtr);
+  queue.commitStore(storeUopPtr2);
+
+  // Each micro-op writes its own value
+  EXPECT_CALL(*mmu,
+              requestWrite(storeUopPtr, Truly([](span<const RegisterValue> d) {
+                             return d.size() == 1 && d[0].get<uint8_t>() == 1;
+                           })))
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr2,
+                                 Truly([](span<const RegisterValue> d) {
+                                   return d.size() == 1 &&
+                                          d[0].get<uint8_t>() == 0x10;
+                                 })))
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  queue.tick();
+}
+
+// Tests that a load flushed while waiting for a store's forward gets nothing
+// when the store commits
+TEST_P(LoadStoreQueueTest, FlushedLoadNotForwardedTo) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  // The load reads exactly what the store writes (the fixture's {0, 1}), so
+  // waits for its forward
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  loadUop->setFlushed();
+  queue.purgeFlushed();
+
+  EXPECT_CALL(*loadUop, supplyData(_, _)).Times(0);
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  EXPECT_FALSE(queue.commitStore(storeUopPtr));
+
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
+  queue.tick();
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+}
+
+// Tests that a committed load is no longer checked for violations against
+// later stores
+TEST_P(LoadStoreQueueTest, CommittedLoadNotViolating) {
+  auto queue = getQueue();
+
+  loadUop->setSequenceId(0);
+  loadUop->setInstructionId(0);
+  storeUop->setSequenceId(1);
+  storeUop->setInstructionId(1);
+
+  // The load reads memory and commits
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+  loadUop->setExecuted(true);
+  queue.commitLoad(loadUopPtr);
+
+  // A younger store to the same address then commits: the load correctly read
+  // the value from before it, so this isn't a violation
+  queue.addStore(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  EXPECT_FALSE(queue.commitStore(storeUopPtr));
+  EXPECT_EQ(queue.getViolatingLoad(), nullptr);
 }
 
 INSTANTIATE_TEST_SUITE_P(LoadStoreQueueTests, LoadStoreQueueTest,

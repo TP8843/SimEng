@@ -73,6 +73,8 @@ class MockInstruction : public Instruction {
 
   void setDataPending(uint16_t value) { dataPending_ = value; }
 
+  void setMicroOpIndex(int index) { microOpIndex_ = index; }
+
   void setLatency(uint16_t cycles) { latency_ = cycles; }
 
   void setLSQLatency(uint16_t cycles) { lsqExecutionLatency_ = cycles; }
