@@ -327,6 +327,9 @@ TEST_F(ReorderBufferTest, violatingLoad) {
   EXPECT_CALL(*uop, getGeneratedAddresses()).Times(1);
   lsq.startLoad(uopPtr2);
 
+  uop2->setDataPending(1);
+  lsq.tick();
+
   // Set store "ready to commit" so that violation gets detected
   uopPtr->setCommitReady();
   // Supply Store's data

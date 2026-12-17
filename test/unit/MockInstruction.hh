@@ -19,6 +19,7 @@ class MockInstruction : public Instruction {
   MOCK_CONST_METHOD0(canExecute, bool());
   MOCK_METHOD0(execute, void());
   MOCK_CONST_METHOD0(getResults, const span<RegisterValue>());
+  MOCK_CONST_METHOD1(hasData, bool(uint16_t));
   MOCK_METHOD0(generateAddresses, span<const memory::MemoryAccessTarget>());
   MOCK_METHOD2(supplyData, void(uint64_t address, const RegisterValue& data));
   MOCK_CONST_METHOD0(getGeneratedAddresses,

@@ -760,7 +760,7 @@ TEST_P(LoadStoreQueueTest, SupplyDataToConfliction) {
               supplyData(loadAddresses[0].vaddr,
                          Property(&RegisterValue::get<uint8_t>, storeData[0])))
       .Times(1);
-  queue.commitStore(storeUopPtr);
+  EXPECT_EQ(queue.commitStore(storeUopPtr), false);
 
   // The load still needs its other two targets, so it is now sent to memory
   EXPECT_CALL(*mmu, requestRead(loadUopPtr)).Times(1);
@@ -1068,6 +1068,142 @@ TEST_P(LoadStoreQueueTest, LoadWaitsForTranslation) {
   queue.tick();
 
   EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// Tests that a load which overlaps a committing store but hasn't
+// been sent yet is not a violation, as it will read the new value.
+TEST_P(LoadStoreQueueTest, UnsentOverlappingLoadNonViolation) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  // Overlaps both load target, but doesn't start at either
+  // Niether are forwarded: the load is unsent
+  std::vector<memory::MemoryAccessTarget> storeAddresses = {{0, 4}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
+      storeAddresses.data(), storeAddresses.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan));
+
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+
+  queue.startLoad(loadUopPtr);
+
+  queue.supplyStoreData(storeUopPtr);
+
+  // No tick, so load not yet sent
+  // Store should not be violating
+  EXPECT_FALSE(queue.commitStore(storeUopPtr));
+}
+
+// Tests that a load which overlaps a committing store and has
+// been sent is a violation.
+TEST_P(LoadStoreQueueTest, SentOverlappingLoadViolation) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  // Overlaps both load target, but doesn't start at either
+  // Niether are forwarded: the load is sent
+  std::vector<memory::MemoryAccessTarget> storeAddresses = {{0, 4}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
+      storeAddresses.data(), storeAddresses.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan));
+
+  queue.addStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  loadUop->setDataPending(2);
+
+  queue.startLoad(loadUopPtr);
+
+  queue.supplyStoreData(storeUopPtr);
+
+  queue.tick();
+
+  // Tick, so load has been sent
+  // Load should be violating
+  EXPECT_TRUE(queue.commitStore(storeUopPtr));
+  EXPECT_EQ(queue.getViolatingLoad(), loadUopPtr);
+}
+
+// Tests that an unsent load is still a violation if an overlapping target
+// already holds data forwarded from an older store, which a younger store then
+// overwrites (requestRead won't re-read a target that has data)
+TEST_P(LoadStoreQueueTest, UnsentLoadWithForwardedTargetViolation) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  storeUop2->setSequenceId(1);
+  storeUop2->setInstructionId(1);
+  loadUop->setSequenceId(2);
+  loadUop->setInstructionId(2);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  // The older store writes exactly the load's first target, so forwards to it
+  std::vector<memory::MemoryAccessTarget> storeAddresses = {{1, 1}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan = {
+      storeAddresses.data(), storeAddresses.size()};
+  ON_CALL(*storeUop, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan));
+
+  // The younger store covers bytes 0-3: it overwrites the forwarded byte, but
+  // doesn't start at a load address, so it isn't matched for forwarding
+  std::vector<memory::MemoryAccessTarget> storeAddresses2 = {{0, 4}};
+  span<const memory::MemoryAccessTarget> storeAddressesSpan2 = {
+      storeAddresses2.data(), storeAddresses2.size()};
+  std::vector<RegisterValue> storeData2 = {static_cast<uint32_t>(0)};
+  span<const RegisterValue> storeDataSpan2 = {storeData2.data(),
+                                              storeData2.size()};
+  ON_CALL(*storeUop2, isStoreAddress()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, isStoreData()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, getGeneratedAddresses())
+      .WillByDefault(Return(storeAddressesSpan2));
+  ON_CALL(*storeUop2, getData()).WillByDefault(Return(storeDataSpan2));
+
+  loadUop->setDataPending(2);
+
+  queue.addStore(storeUopPtr);
+  queue.addStore(storeUopPtr2);
+  queue.addLoad(loadUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr2);
+  queue.startLoad(loadUopPtr);
+
+  // The older store forwards to the load: not a violation. The load now has
+  // its first target (the mock's supplyData doesn't record it, so say so)
+  EXPECT_FALSE(queue.commitStore(storeUopPtr));
+  ON_CALL(*loadUop, hasData(0)).WillByDefault(Return(true));
+
+  // No tick, so the load hasn't been sent, but its first target holds the
+  // older store's value, which the younger store overwrites: a violation
+  EXPECT_TRUE(queue.commitStore(storeUopPtr2));
+  EXPECT_EQ(queue.getViolatingLoad(), loadUopPtr);
 }
 
 INSTANTIATE_TEST_SUITE_P(LoadStoreQueueTests, LoadStoreQueueTest,
