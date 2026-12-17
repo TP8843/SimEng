@@ -71,10 +71,17 @@ unsigned int LoadStoreQueue::getLoadQueueSplitSpace() const {
   return maxLoadQueueSpace_ - loadQueue_.size();
 }
 unsigned int LoadStoreQueue::getStoreQueueSplitSpace() const {
-  return maxStoreQueueSpace_ - storeQueue_.size();
+  // Count pending writes against the overall store queue
+  // space. This avoids allowing unbounded pending writes if
+  // the MMU is refusing all requests.
+  return maxStoreQueueSpace_ - storeQueue_.size() - pendingWrites_.size();
 }
 unsigned int LoadStoreQueue::getCombinedSpace() const {
-  return maxCombinedSpace_ - loadQueue_.size() - storeQueue_.size();
+  // Count pending writes against the overall queue
+  // space. This avoids allowing unbounded pending writes if
+  // the MMU is refusing all requests.
+  return maxCombinedSpace_ - loadQueue_.size() - storeQueue_.size() -
+         pendingWrites_.size();
 }
 
 void LoadStoreQueue::addLoad(const std::shared_ptr<Instruction>& insn) {

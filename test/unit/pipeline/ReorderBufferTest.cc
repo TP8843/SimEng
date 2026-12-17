@@ -200,12 +200,14 @@ TEST_F(ReorderBufferTest, CommitStore) {
 
   reorderBuffer.commit(1);
 
+  // Committed stores keep their slot until the MMU accepts the write
+  EXPECT_EQ(lsq.getStoreQueueSpace(), maxLSQStores - 1);
+
+  lsq.tick();
+
   // Check that the store was committed and removed from the LSQ
   EXPECT_EQ(lsq.getStoreQueueSpace(), maxLSQStores);
   EXPECT_EQ(reorderBuffer.getInstructionsCommittedCount(), 1);
-
-  // Tick lsq to complete store
-  lsq.tick();
 }
 
 // Tests that the reorder buffer correctly conditionally flushes instructions

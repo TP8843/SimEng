@@ -1206,6 +1206,185 @@ TEST_P(LoadStoreQueueTest, UnsentLoadWithForwardedTargetViolation) {
   EXPECT_EQ(queue.getViolatingLoad(), loadUopPtr);
 }
 
+// Tests that a committed store keeps its queue slot until the MMU accepts its
+// write
+TEST_P(LoadStoreQueueTest, StoreSpaceHeldUntilWriteAccepted) {
+  auto queue = getQueue();
+  auto initialStoreSpace = queue.getStoreQueueSpace();
+  auto initialLoadSpace = queue.getLoadQueueSpace();
+  auto initialTotalSpace = queue.getTotalSpace();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  queue.addStore(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.commitStore(storeUopPtr);
+
+  // The MMU refuses the write, so the slot is still in use
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .WillOnce(Return(memory::requestSuccess::LIMIT))
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  queue.tick();
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace - 1);
+  EXPECT_EQ(queue.getTotalSpace(), initialTotalSpace - 1);
+  // In a combined queue, loads share the slots
+  EXPECT_EQ(queue.getLoadQueueSpace(),
+            GetParam() ? initialLoadSpace - 1 : initialLoadSpace);
+
+  // Once the write is accepted, the slot is freed
+  queue.tick();
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
+  EXPECT_EQ(queue.getLoadQueueSpace(), initialLoadSpace);
+  EXPECT_EQ(queue.getTotalSpace(), initialTotalSpace);
+}
+
+// Tests that pending writes are sent in program order: a refused write blocks
+// younger writes until it is accepted
+TEST_P(LoadStoreQueueTest, WritesSentInOrder) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  storeUop2->setSequenceId(1);
+  storeUop2->setInstructionId(1);
+  ON_CALL(*storeUop2, isStoreAddress()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, isStoreData()).WillByDefault(Return(true));
+  ON_CALL(*storeUop2, getGeneratedAddresses())
+      .WillByDefault(Return(addressesSpan));
+  ON_CALL(*storeUop2, getData()).WillByDefault(Return(dataSpan));
+
+  queue.addStore(storeUopPtr);
+  queue.addStore(storeUopPtr2);
+  queue.supplyStoreData(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr2);
+  queue.commitStore(storeUopPtr);
+  queue.commitStore(storeUopPtr2);
+
+  // The older write is refused, so the younger one isn't tried this tick
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .WillOnce(Return(memory::requestSuccess::LIMIT));
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr2, _)).Times(0);
+  queue.tick();
+
+  // Next tick both are sent, oldest first
+  {
+    ::testing::InSequence seq;
+    EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+        .WillOnce(Return(memory::requestSuccess::SUCCESS));
+    EXPECT_CALL(*mmu, requestWrite(storeUopPtr2, _))
+        .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  }
+  queue.tick();
+}
+
+// Tests that a write refused for a pending translation is not sent again
+// until the translation completes
+TEST_P(LoadStoreQueueTest, WaitingWriteNotResent) {
+  auto queue = getQueue();
+  auto initialStoreSpace = queue.getStoreQueueSpace();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+
+  queue.addStore(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.commitStore(storeUopPtr);
+
+  // The MMU starts a page-table walk: it marks the store WAITING and refuses it
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .Times(1)
+      .WillOnce([](const std::shared_ptr<Instruction>& uop,
+                   span<const RegisterValue>) {
+        uop->setPendingTranslation(memory::pendingState::WAITING);
+        return memory::requestSuccess::TRANSLATION;
+      });
+  queue.tick();
+
+  // Not sent again while the walk is in progress (any call here over-saturates
+  // the expectation above)
+  queue.tick();
+  queue.tick();
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace - 1);
+
+  // The walk completes, as supplyDelayedTranslation would signal, and the
+  // write is sent on the next tick
+  storeUop->setPendingTranslation(memory::pendingState::COMPLETE);
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  queue.tick();
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
+}
+
+// Tests that no new loads are sent while a committed store's write is pending,
+// and that they are sent on the tick the write is accepted
+TEST_P(LoadStoreQueueTest, LoadsHeldBehindPendingWrite) {
+  auto queue = getQueue();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  loadUop->setSequenceId(1);
+  loadUop->setInstructionId(1);
+
+  // The store commits before the load starts, so the load (same address) isn't
+  // forwarded to and must read the stored value from memory
+  queue.addStore(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.commitStore(storeUopPtr);
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  // The write is refused, so the load, although due, is held back
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::LIMIT));
+  EXPECT_CALL(*mmu, requestRead(_)).Times(0);
+  queue.tick();
+
+  // The write is accepted, and the load is sent on the same tick
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  queue.tick();
+}
+
+// Tests that a flush doesn't discard pending writes: those stores have
+// committed, so their writes must still reach memory
+TEST_P(LoadStoreQueueTest, PurgeKeepsPendingWrites) {
+  auto queue = getQueue();
+  auto initialStoreSpace = queue.getStoreQueueSpace();
+
+  storeUop->setSequenceId(0);
+  storeUop->setInstructionId(0);
+  storeUop2->setSequenceId(1);
+  storeUop2->setInstructionId(1);
+
+  queue.addStore(storeUopPtr);
+  queue.supplyStoreData(storeUopPtr);
+  queue.commitStore(storeUopPtr);
+
+  // The committed store's write is refused, so it stays pending
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .WillOnce(Return(memory::requestSuccess::LIMIT));
+  queue.tick();
+
+  // A younger, uncommitted store is flushed
+  queue.addStore(storeUopPtr2);
+  storeUop2->setFlushed();
+  queue.purgeFlushed();
+
+  // Only the flushed store's slot is freed; the pending write keeps its own
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace - 1);
+
+  // The pending write is still sent
+  EXPECT_CALL(*mmu, requestWrite(storeUopPtr, _))
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  queue.tick();
+  EXPECT_EQ(queue.getStoreQueueSpace(), initialStoreSpace);
+}
+
 INSTANTIATE_TEST_SUITE_P(LoadStoreQueueTests, LoadStoreQueueTest,
                          ::testing::Values<bool>(false, true));
 
