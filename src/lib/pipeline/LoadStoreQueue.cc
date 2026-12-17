@@ -387,13 +387,37 @@ void LoadStoreQueue::tick() {
   // buffer: A load can't overtake an older store to memory.)
   if (pendingWrites_.empty()) {
     // Send loads whose LSQ latency has elapsed
-    while (!requestLoadQueue_.empty() &&
-           requestLoadQueue_.begin()->first <= tickCounter_) {
-      for (auto& entry : requestLoadQueue_.begin()->second) {
-        mmu_->requestRead(entry);  // TODO(step 4): handle refusals/WAITING
-        sentLoads_.push_back(entry);
+    bool stop = false;
+    for (auto itTick = requestLoadQueue_.begin();
+         !stop && itTick != requestLoadQueue_.end() &&
+         itTick->first <= tickCounter_;) {
+      auto& loads = itTick->second;
+      for (auto it = loads.begin(); it != loads.end();) {
+        const auto& load = *it;
+
+        // Waiting for a page table walk; retried once it completes
+        if (load->getPendingTranslation() == memory::pendingState::WAITING) {
+          ++it;
+          continue;
+        }
+
+        auto result = mmu_->requestRead(load);
+        if (result == memory::requestSuccess::SUCCESS) {
+          sentLoads_.push_back(load);
+          it = loads.erase(it);
+        } else if (result == memory::requestSuccess::TRANSLATION) {
+          ++it;  // now WAITING; try loads behind it
+        } else {
+          // LIMIT or CACHE_MSHR; no more loads this tick
+          stop = true;
+          break;
+        }
       }
-      requestLoadQueue_.erase(requestLoadQueue_.begin());
+      if (loads.empty()) {
+        itTick = requestLoadQueue_.erase(itTick);
+      } else {
+        ++itTick;
+      }
     }
   }
 

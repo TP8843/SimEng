@@ -5,10 +5,12 @@
 #include "gtest/gtest.h"
 #include "simeng/Instruction.hh"
 #include "simeng/RegisterValue.hh"
+#include "simeng/memory/MemRequests.hh"
 #include "simeng/pipeline/LoadStoreQueue.hh"
 
 using ::testing::_;
 using ::testing::AtLeast;
+using ::testing::Invoke;
 using ::testing::NiceMock;
 using ::testing::Property;
 using ::testing::Return;
@@ -854,6 +856,217 @@ TEST_P(LoadStoreQueueTest, LoadWaitsForAllForwards) {
   loadUop->setDataPending(0);
   EXPECT_CALL(*loadUop, execute()).Times(1);
   queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// If LIMIT is sent from the MMU, the load is retried at a later tick
+TEST_P(LoadStoreQueueTest, LoadsRetriedOnLimit) {
+  auto queue = getQueue();
+
+  loadUop->setSequenceId(0);
+  loadUop->setInstructionId(0);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  loadUop->delegateExecute();
+  loadUop->setDataPending(2);
+
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(2)
+      .WillRepeatedly(Return(memory::requestSuccess::LIMIT));
+
+  queue.tick();
+  queue.tick();
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  loadUop->setDataPending(0);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// Test that a load refused with LIMIT stops younger loads being sent
+// that tick, and both are sent again after the limit is lifted
+TEST_P(LoadStoreQueueTest, LimitStopsLaterLoads) {
+  auto queue = getQueue();
+
+  loadUop->setSequenceId(0);
+  loadUop->setInstructionId(0);
+  loadUop2->setSequenceId(1);
+  loadUop2->setInstructionId(1);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+  ON_CALL(*loadUop2, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  queue.addLoad(loadUopPtr);
+  queue.addLoad(loadUopPtr2);
+
+  queue.startLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr2);
+
+  // First load refused with LIMIT, second load not sent
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::LIMIT));
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr2)).Times(0);
+  EXPECT_CALL(*loadUop2, execute()).Times(0);
+
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr2))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::LIMIT));
+
+  queue.tick();
+
+  loadUop->setDataPending(0);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr2))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+  completionSlots[0].getTailSlots()[0] = nullptr;
+
+  loadUop2->setDataPending(0);
+  EXPECT_CALL(*loadUop2, execute()).Times(1);
+
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop2);
+}
+
+// Test that a load is skipped when the MMU returns TRANSLATION
+// and a younger load is still completed in the same tick.
+TEST_P(LoadStoreQueueTest, LoadSkippedWithTranslation) {
+  auto queue = getQueue();
+
+  loadUop->setSequenceId(0);
+  loadUop->setInstructionId(0);
+  loadUop2->setSequenceId(1);
+  loadUop2->setInstructionId(1);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+  ON_CALL(*loadUop2, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  queue.addLoad(loadUopPtr);
+  queue.addLoad(loadUopPtr2);
+
+  queue.startLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr2);
+
+  // First load refused with TRANSLATION, second load still sent
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::TRANSLATION));
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr2))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+  loadUop2->setDataPending(0);
+  EXPECT_CALL(*loadUop2, execute()).Times(1);
+
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop2);
+  completionSlots[0].getTailSlots()[0] = nullptr;
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  loadUop->setDataPending(0);
+  EXPECT_CALL(*loadUop, execute()).Times(1);
+
+  queue.tick();
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
+}
+
+// Test that a load waits for translation to complete
+// before reattempting to get data from the MMU.
+TEST_P(LoadStoreQueueTest, LoadWaitsForTranslation) {
+  auto queue = getQueue();
+
+  loadUop->setSequenceId(0);
+  loadUop->setInstructionId(0);
+
+  std::vector<memory::MemoryAccessTarget> loadAddresses = {{1, 1}, {2, 1}};
+  span<const memory::MemoryAccessTarget> loadAddressesSpan = {
+      loadAddresses.data(), loadAddresses.size()};
+  ON_CALL(*loadUop, getGeneratedAddresses())
+      .WillByDefault(Return(loadAddressesSpan));
+
+  loadUop->setDataPending(2);
+  EXPECT_CALL(*loadUop, execute()).Times(0);
+
+  queue.addLoad(loadUopPtr);
+  queue.startLoad(loadUopPtr);
+
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Invoke([](const std::shared_ptr<Instruction>& uop) {
+        uop->setPendingTranslation(memory::pendingState::WAITING);
+        return memory::requestSuccess::TRANSLATION;
+      }));
+
+  queue.tick();
+  queue.tick();
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  loadUop->setPendingTranslation(memory::pendingState::COMPLETE);
+  EXPECT_CALL(*mmu, requestRead(loadUopPtr))
+      .Times(1)
+      .WillOnce(Return(memory::requestSuccess::SUCCESS));
+
+  queue.tick();
+
+  EXPECT_EQ(completionSlots[0].getTailSlots()[0], nullptr);
+
+  loadUop->setDataPending(0);
+  EXPECT_CALL(*loadUop, execute).Times(1);
+
+  queue.tick();
+
   EXPECT_EQ(completionSlots[0].getTailSlots()[0].get(), loadUop);
 }
 
