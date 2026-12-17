@@ -158,7 +158,6 @@ requestSuccess MMU::requestRead(const std::shared_ptr<Instruction>& uop) {
   }
   // Check space left for a load
   if (loadsStores_[LD].size() >= loadRequestLimit_) {
-    std::cerr << "\t\tTotal load bandwidth reached" << std::endl;
     return requestSuccess::LIMIT;
   }
 
