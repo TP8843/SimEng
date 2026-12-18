@@ -92,10 +92,8 @@ void CoreInstance::createCore() {
     exit(EXIT_FAILURE);
   } else if (config::SimInfo::getSimMode() ==
              config::SimulationMode::Outoforder) {
-    // Print an error and exit (not yet implemented)
-    std::cout << "[SimEng:CoreInstance] Outoforder mode not yet implemented."
-              << std::endl;
-    exit(EXIT_FAILURE);
+    core_ = std::make_shared<models::outoforder::Core>(
+        *arch_, *predictor_, mmu_, *portAllocator_, handleSyscall_, updateCoreDescInOS_);
   }
 
   return;

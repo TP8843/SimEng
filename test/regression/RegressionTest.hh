@@ -14,6 +14,7 @@
 #include "simeng/OS/SimOS.hh"
 #include "simeng/OperandBypassMap.hh"
 #include "simeng/Port.hh"
+#include "simeng/branchpredictors/BranchPredictor.hh"
 #include "simeng/memory/Mem.hh"
 
 #if defined(__clang__)
@@ -178,11 +179,11 @@ class RegressionTest
    * extensions. */
   void assemble(const char* source, const char* triple, const char* extensions);
 
-//   /* Pointer to be instantiated for the port allocator. */
-//   std::unique_ptr<simeng::pipeline::PortAllocator> portAllocator_ = nullptr;
-// 
-//   /* Pointer to be instantiated for the branch predictor. */
-//   std::unique_ptr<simeng::BranchPredictor> predictor_ = nullptr;
+  /* Pointer to be instantiated for the port allocator. */
+  std::unique_ptr<simeng::pipeline::PortAllocator> portAllocator_ = nullptr;
+
+  /* Pointer to be instantiated for the branch predictor. */
+  std::unique_ptr<simeng::BranchPredictor> predictor_ = nullptr;
 
   /** Memory model to use for the test. */
   std::shared_ptr<simeng::memory::Mem> memory_ = nullptr;

@@ -16,7 +16,7 @@
 #include "simeng/memory/SimpleMem.hh"
 #include "simeng/models/emulation/Core.hh"
 // #include "simeng/models/inorder/Core.hh"
-// #include "simeng/models/outoforder/Core.hh"
+#include "simeng/models/outoforder/Core.hh"
 
 RegressionTest::~RegressionTest() { delete[] code_; }
 
@@ -135,7 +135,12 @@ void RegressionTest::run(const char* source, const char* triple,
       ASSERT_TRUE(false) << "INORDER core model not yet implemented";
       break;
     case OUTOFORDER:
-      ASSERT_TRUE(false) << "OUTOFORDER core model not yet implemented";
+      predictor_ = std::make_unique<simeng::GenericPredictor>();
+      portAllocator_ = createPortAllocator();
+      core_ = std::make_shared<simeng::models::outoforder::Core>(
+        *architecture_, *predictor_, mmu, 
+        *createPortAllocator(), OS_->getSyscallReceiver(), haltCoreDescInOS
+      );
       break;  
   }
 

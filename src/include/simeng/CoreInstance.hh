@@ -22,7 +22,7 @@
 #include "simeng/config/SimInfo.hh"
 #include "simeng/models/emulation/Core.hh"
 // #include "simeng/models/inorder/Core.hh"
-// #include "simeng/models/outoforder/Core.hh"
+#include "simeng/models/outoforder/Core.hh"
 #include "simeng/pipeline/A64FXPortAllocator.hh"
 #include "simeng/pipeline/BalancedPortAllocator.hh"
 #include "simeng/pipeline/M1PortAllocator.hh"
