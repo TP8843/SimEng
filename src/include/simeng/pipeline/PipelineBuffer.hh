@@ -64,6 +64,12 @@ class PipelineBuffer {
   /** Check if the buffer is stalled. */
   bool isStalled() const { return isStalled_; }
 
+  /** Check whether every slot (head and tail) holds the empty value `T{}`. */
+  bool isEmpty() const {
+    return std::all_of(buffer.begin(), buffer.end(),
+                       [](const T& value) { return value == T(); });
+  }
+
   /** Set the buffer's stall flag to `stalled`. */
   void stall(bool stalled) { isStalled_ = stalled; }
 

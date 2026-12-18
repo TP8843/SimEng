@@ -1,23 +1,36 @@
 #include "simeng/models/outoforder/Core.hh"
 
 #include <algorithm>
+#include <cstdint>
 #include <iomanip>
 #include <ios>
 #include <sstream>
 #include <string>
 
+#include "simeng/Core.hh"
+#include "simeng/pipeline/DecodeUnit.hh"
+#include "simeng/pipeline/DispatchIssueUnit.hh"
+#include "simeng/pipeline/FetchUnit.hh"
+#include "simeng/pipeline/LoadStoreQueue.hh"
+#include "simeng/pipeline/RenameUnit.hh"
+#include "simeng/pipeline/ReorderBuffer.hh"
+
 namespace simeng {
 namespace models {
 namespace outoforder {
 
-Core::Core(memory::MemoryInterface& instructionMemory,
-           memory::MemoryInterface& dataMemory, uint64_t processMemorySize,
-           uint64_t entryPoint, const arch::Architecture& isa,
-           BranchPredictor& branchPredictor,
-           pipeline::PortAllocator& portAllocator, ryml::ConstNodeRef config)
-    : simeng::Core(dataMemory, isa, config::SimInfo::getPhysRegStruct()),
+Core::Core(arch::Architecture& isa, BranchPredictor& branchPredictor,
+           std::shared_ptr<memory::MMU> mmu,
+           pipeline::PortAllocator& portAllocator,
+           arch::sendSyscallToHandler handleSyscall,
+           std::function<void(OS::cpuContext, uint16_t, CoreStatus, uint64_t)>
+               updateCoreDescInOS,
+           ryml::ConstNodeRef config)
+    : isa_(isa),
+      mmu_(mmu),
       physicalRegisterStructures_(config::SimInfo::getPhysRegStruct()),
       physicalRegisterQuantities_(config::SimInfo::getPhysRegQuantities()),
+      registerFileSet_(physicalRegisterStructures_),
       registerAliasTable_(config::SimInfo::getArchRegStruct(),
                           physicalRegisterQuantities_),
       mappedRegisterFileSet_(registerFileSet_, registerAliasTable_),
@@ -32,9 +45,9 @@ Core::Core(memory::MemoryInterface& instructionMemory,
           config["Execution-Units"].num_children() +
               config["Pipeline-Widths"]["LSQ-Completion"].as<uint16_t>(),
           {1, nullptr}),
-      fetchUnit_(fetchToDecodeBuffer_, instructionMemory, processMemorySize,
-                 entryPoint, config["Fetch"]["Fetch-Block-Size"].as<uint16_t>(),
-                 isa, branchPredictor),
+      fetchUnit_(fetchToDecodeBuffer_, mmu_,
+                 config["Fetch"]["Fetch-Block-Size"].as<uint16_t>(), isa,
+                 branchPredictor),
       decodeUnit_(fetchToDecodeBuffer_, decodeToRenameBuffer_, branchPredictor),
       renameUnit_(decodeToRenameBuffer_, renameToDispatchBuffer_,
                   reorderBuffer_, registerAliasTable_, loadStoreQueue_,
@@ -55,25 +68,18 @@ Core::Core(memory::MemoryInterface& instructionMemory,
           config["Fetch"]["Loop-Detection-Threshold"].as<uint16_t>()),
       loadStoreQueue_(
           config["Queue-Sizes"]["Load"].as<uint32_t>(),
-          config["Queue-Sizes"]["Store"].as<uint32_t>(), dataMemory,
+          config["Queue-Sizes"]["Store"].as<uint32_t>(), mmu_,
           {completionSlots_.data() + config["Execution-Units"].num_children(),
            config["Pipeline-Widths"]["LSQ-Completion"].as<uint16_t>()},
           [this](auto regs, auto values) {
             dispatchIssueUnit_.forwardOperands(regs, values);
           },
-          [](auto uop) { uop->setCommitReady(); },
-          config["LSQ-L1-Interface"]["Exclusive"].as<bool>(),
-          config["LSQ-L1-Interface"]["Load-Bandwidth"].as<uint16_t>(),
-          config["LSQ-L1-Interface"]["Store-Bandwidth"].as<uint16_t>(),
-          config["LSQ-L1-Interface"]["Permitted-Requests-Per-Cycle"]
-              .as<uint16_t>(),
-          config["LSQ-L1-Interface"]["Permitted-Loads-Per-Cycle"]
-              .as<uint16_t>(),
-          config["LSQ-L1-Interface"]["Permitted-Stores-Per-Cycle"]
-              .as<uint16_t>()),
+          [](auto uop) { uop->setCommitReady(); }),
       portAllocator_(portAllocator),
       commitWidth_(config["Pipeline-Widths"]["Commit"].as<uint16_t>()),
-      branchPredictor_(branchPredictor) {
+      branchPredictor_(branchPredictor),
+      handleSyscall_(handleSyscall),
+      updateCoreDescInOS_(updateCoreDescInOS) {
   for (size_t i = 0; i < config["Execution-Units"].num_children(); i++) {
     // Create vector of blocking groups
     std::vector<uint16_t> blockingGroups = {};
@@ -96,21 +102,38 @@ Core::Core(memory::MemoryInterface& instructionMemory,
     dispatchIssueUnit_.getRSSizes(sizeVec);
   });
 
-  // Query and apply initial state
-  auto state = isa.getInitialState();
-  applyStateChange(state);
+  exceptionHandlerFactory(config::SimInfo::getISA());
 }
 
 void Core::tick() {
-  if (hasHalted_) return;
-
   ticks_++;
   isa_.updateSystemTimerRegisters(&registerFileSet_, ticks_);
 
-  if (exceptionHandler_ != nullptr) {
-    processExceptionHandler();
+  switch(status_) {
+    case CoreStatus::idle:
+      idle_ticks_++;
+      return;
+    case CoreStatus::halted:
+      return;
+    case CoreStatus::switching:
+      // Fetch is paused; switch out once everything in flight has finished
+      if (isDrained()) {
+        status_ = CoreStatus::idle;
+        updateCoreDescInOS_(getCurrentContext(true), getCoreId(),
+                            CoreStatus::idle, 0);
+        return;
+      }
+      break;
+    case CoreStatus::executing:
+      break;
+  }
+
+  if (exceptionGenerated_) {
+    processException();
     return;
   }
+
+  procTicks_++;
 
   // Tick port allocators internal functionality at start of cycle
   portAllocator_.tick();
@@ -151,8 +174,8 @@ void Core::tick() {
   reorderBuffer_.commit(commitWidth_);
 
   if (exceptionGenerated_) {
+    // Fetch restarts from the handler's resume address
     handleException();
-    fetchUnit_.requestFromPC();
     return;
   }
 
@@ -160,39 +183,11 @@ void Core::tick() {
   fetchUnit_.requestFromPC();
 }
 
-bool Core::hasHalted() const {
-  if (hasHalted_) {
-    return true;
-  }
-
-  // Core is considered to have halted when the fetch unit has halted, there
-  // are no uops at the head of any buffer, and no exception is currently being
-  // handled.
-  if (!fetchUnit_.hasHalted()) {
-    return false;
-  }
-
-  if (reorderBuffer_.size() > 0) {
-    return false;
-  }
-
-  auto decodeSlots = fetchToDecodeBuffer_.getHeadSlots();
-  for (size_t slot = 0; slot < fetchToDecodeBuffer_.getWidth(); slot++) {
-    if (decodeSlots[slot].size() > 0) {
-      return false;
-    }
-  }
-
-  auto renameSlots = decodeToRenameBuffer_.getHeadSlots();
-  for (size_t slot = 0; slot < decodeToRenameBuffer_.getWidth(); slot++) {
-    if (renameSlots[slot] != nullptr) {
-      return false;
-    }
-  }
-
-  if (exceptionHandler_ != nullptr) return false;
-
-  return true;
+bool Core::isDrained() const {
+  return fetchToDecodeBuffer_.isEmpty() && decodeToRenameBuffer_.isEmpty() &&
+         renameToDispatchBuffer_.isEmpty() && reorderBuffer_.size() == 0 &&
+         !loadStoreQueue_.hasPendingWrites() && !mmu_->hasPendingRequests() &&
+         !exceptionGenerated_;
 }
 
 const ArchitecturalRegisterFileSet& Core::getArchitecturalRegisterFileSet()
@@ -252,7 +247,9 @@ std::map<std::string, std::string> Core::getStats() const {
           {"branch.mispredicted", std::to_string(totalBranchMispredicts)},
           {"branch.missrate", branchMissRateStr.str()},
           {"lsq.loadViolations",
-           std::to_string(reorderBuffer_.getViolatingLoadsCount())}};
+           std::to_string(reorderBuffer_.getViolatingLoadsCount())},
+          {"idle.ticks", std::to_string(idle_ticks_)},
+          {"context.switches", std::to_string(contextSwitches_)}};
 }
 
 void Core::raiseException(const std::shared_ptr<Instruction>& instruction) {
@@ -280,6 +277,7 @@ void Core::handleException() {
   // This must happen prior to handling the exception to ensure the commit state
   // is up-to-date with the register mapping table
   reorderBuffer_.flush(exceptionGeneratingInstruction_->getInstructionId());
+  fetchUnit_.flushLoopBuffer();
   decodeUnit_.purgeFlushed();
   dispatchIssueUnit_.purgeFlushed();
   loadStoreQueue_.purgeFlushed();
@@ -287,16 +285,22 @@ void Core::handleException() {
     eu.purgeFlushed();
   }
 
-  exceptionGenerated_ = false;
-  exceptionHandler_ =
-      isa_.handleException(exceptionGeneratingInstruction_, *this, dataMemory_);
-  processExceptionHandler();
+  exceptionHandler_->registerException(exceptionGeneratingInstruction_);
+  processException();
 }
 
-void Core::processExceptionHandler() {
-  assert(exceptionHandler_ != nullptr &&
-         "Attempted to process an exception handler that wasn't present");
-  if (dataMemory_.hasPendingRequests()) {
+void Core::processException() {
+  assert(exceptionGenerated_ &&
+         "[SimEng:Core] Attempted to process an exception that wasn't raised");
+
+  // Stores committed before the exception must reach memory before the
+  // handler runs (a syscall may read them). Only the LSQ's pending writes are
+  // left after the flush, so ticking it just sends those.
+  if (loadStoreQueue_.hasPendingWrites()) {
+    loadStoreQueue_.tick();
+    return;
+  }
+  if (mmu_->hasPendingRequests()) {
     // Must wait for all memory requests to complete before processing the
     // exception
     return;
@@ -311,15 +315,61 @@ void Core::processExceptionHandler() {
   const auto& result = exceptionHandler_->getResult();
 
   if (result.fatal) {
-    hasHalted_ = true;
+    status_ = CoreStatus::halted;
+    updateCoreDescInOS_(getCurrentContext(), getCoreId(), CoreStatus::halted, 0);
     std::cout << "[SimEng:Core] Halting due to fatal exception" << std::endl;
   } else {
-    fetchUnit_.flushLoopBuffer();
+    // Set the PC before any getCurrentContext call, which reads it
     fetchUnit_.updatePC(result.instructionAddress);
     applyStateChange(result.stateChange);
+    if (result.idleAfterSyscall) {
+      status_ = CoreStatus::idle;
+      contextSwitches_++;
+      updateCoreDescInOS_(getCurrentContext(true), getCoreId(),
+                          CoreStatus::idle, 0);
+    }
   }
 
-  exceptionHandler_ = nullptr;
+  exceptionGenerated_ = false;
+  exceptionGeneratingInstruction_ = nullptr;
+}
+
+void Core::applyStateChange(const OS::ProcessStateChange& change) {
+  // Update registers in accordance with the ProcessStateChange type.
+  switch (change.type) {
+    case OS::ChangeType::INCREMENT:
+      for (size_t i = 0; i < change.modifiedRegisters.size(); i++) {
+        mappedRegisterFileSet_.set(
+          change.modifiedRegisters[i],
+          mappedRegisterFileSet_.get(change.modifiedRegisters[i])
+              .get<uint64_t>() +
+            change.modifiedRegisterValues[i].get<uint64_t>()
+        );
+      }
+      break;
+    case OS::ChangeType::DECREMENT:
+      for (size_t i = 0; i < change.modifiedRegisters.size(); i++) {
+        mappedRegisterFileSet_.set(
+          change.modifiedRegisters[i],
+          mappedRegisterFileSet_.get(change.modifiedRegisters[i])
+              .get<uint64_t>() -
+            change.modifiedRegisterValues[i].get<uint64_t>()
+        );
+      }
+      break;
+    default: // Replacement
+      for (size_t i = 0; i < change.modifiedRegisters.size(); i++) {
+        mappedRegisterFileSet_.set(change.modifiedRegisters[i],
+                                   change.modifiedRegisterValues[i]);
+      }
+      break;
+  }
+
+  // Update memory
+  for (size_t i = 0; i < change.memoryAddresses.size(); i++) {
+    mmu_->requestWrite(change.memoryAddresses[i],
+      change.memoryAddressValues[i]);
+  }
 }
 
 void Core::flushIfNeeded() {
@@ -390,6 +440,84 @@ void Core::flushIfNeeded() {
     flushes_++;
   }
 }
+
+CoreStatus Core::getStatus() { return status_; }
+
+void Core::setStatus(CoreStatus newStatus) { status_ = newStatus; }
+
+uint64_t Core::getCurrentTID() const { return currentTID_; }
+
+uint16_t Core::getCoreId() const { return coreId_; }
+
+void Core::setCoreId(uint16_t id) { coreId_ = id; }
+
+void Core::sendSyscall(OS::SyscallInfo syscallInfo) const {
+  handleSyscall_(syscallInfo);
+}
+
+void Core::receiveSyscallResult(const OS::SyscallResult result) const {
+  exceptionHandler_->processSyscallResult(result);
+}
+
+uint64_t Core::getCurrentProcTicks() const { return procTicks_; }
+
+void Core::schedule(simeng::OS::cpuContext newContext) {
+  currentTID_ = newContext.TID;
+
+  // Program length must be set first: updatePC uses it to decide if fetch has
+  // halted
+  fetchUnit_.setProgramByteLength(newContext.progByteLen);
+  fetchUnit_.updatePC(newContext.pc);
+
+  // The pipeline is empty, so writing through the current mappings sets the
+  // architectural state
+  for (size_t type = 0; type < newContext.regFile.size(); type++) {
+    for (size_t tag = 0; tag < newContext.regFile[type].size(); tag++) {
+      mappedRegisterFileSet_.set({(uint8_t)type, (uint16_t)tag},
+                                 newContext.regFile[type][tag]);
+    }
+  }
+
+  status_ = CoreStatus::executing;
+  procTicks_ = 0;
+  isa_.updateAfterContextSwitch(newContext);
+  mmu_->setTid(currentTID_);
+
+  fetchUnit_.unpause();
+}
+
+bool Core::interrupt() {
+  if (exceptionGenerated_) return false;
+
+  status_ = CoreStatus::switching;
+  contextSwitches_++;
+  // Stop fetching so the pipeline drains; the PC then stays at the next
+  // instruction to run
+  fetchUnit_.pause();
+  return true;
+}
+
+simeng::OS::cpuContext Core::getCurrentContext(bool clearTID) {
+  OS::cpuContext newContext;
+  newContext.TID = currentTID_;
+  newContext.pc = fetchUnit_.getPC();
+  // progByteLen doesn't change within a process, so isn't set here
+
+  // Read the architectural registers through the rename mappings
+  auto regFileStruc = config::SimInfo::getArchRegStruct();
+  newContext.regFile.resize(regFileStruc.size());
+  for (size_t type = 0; type < regFileStruc.size(); type++) {
+    newContext.regFile[type].resize(regFileStruc[type].quantity);
+    for (size_t tag = 0; tag < regFileStruc[type].quantity; tag++) {
+      newContext.regFile[type][tag] =
+          mappedRegisterFileSet_.get({(uint8_t)type, (uint16_t)tag});
+    }
+  }
+
+  if (clearTID) currentTID_ = -1;
+  return newContext;
+}
+
 
 }  // namespace outoforder
 }  // namespace models

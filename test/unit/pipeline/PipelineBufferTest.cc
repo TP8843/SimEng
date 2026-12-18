@@ -59,6 +59,23 @@ TEST_P(PipelineBufferTest, Fill) {
   }
 }
 
+// Test that isEmpty is only true when every head and tail slot is empty
+TEST_P(PipelineBufferTest, IsEmpty) {
+  auto pipelineBuffer =
+      PipelineBuffer<std::shared_ptr<int>>(GetParam(), nullptr);
+  EXPECT_TRUE(pipelineBuffer.isEmpty());
+
+  pipelineBuffer.getTailSlots()[GetParam() - 1] = std::make_shared<int>(1);
+  EXPECT_FALSE(pipelineBuffer.isEmpty());
+
+  // Still not empty once the value has moved to the head
+  pipelineBuffer.tick();
+  EXPECT_FALSE(pipelineBuffer.isEmpty());
+
+  pipelineBuffer.getHeadSlots()[GetParam() - 1] = nullptr;
+  EXPECT_TRUE(pipelineBuffer.isEmpty());
+}
+
 INSTANTIATE_TEST_SUITE_P(PipelineBufferTests, PipelineBufferTest,
                          ::testing::Range<size_t>(1, 9, 1));
 
